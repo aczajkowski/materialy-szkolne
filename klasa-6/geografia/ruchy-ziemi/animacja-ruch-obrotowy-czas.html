@@ -24,9 +24,25 @@
   .info { font-size: 15px; line-height: 1.45; margin-top: 6px; }
   .info b { color: #ffd75e; }
   @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .panel.wide { grid-column: 1; } }
+  #wrap { margin: 0 auto; }
+  #fit.on, #infobtn.on { background: #b8860b; border-color: #ffd75e; }
+  body.fit #wrap { width: 1100px; }
+  body.fit header { padding: 8px 14px 0; }
+  body.fit .sub { display: none; }
+  body.fit .controls { padding: 8px 14px; }
+  body.fit .grid { padding: 0 14px 8px; gap: 10px; }
+  body:not(.showinfo) .info, body:not(.showinfo) .tip { display: none; }
+  body.fit.showinfo .sub { display: block; }
+  body.fit.wide #wrap { width: 1700px; }
+  body.fit.wide .grid { grid-template-columns: 1fr 1fr 2fr; grid-template-areas: "a b c" "a b d"; align-items: start; }
+  body.fit.wide .grid > .panel:nth-child(1) { grid-area: a; }
+  body.fit.wide .grid > .panel:nth-child(2) { grid-area: b; }
+  body.fit.wide .grid > .panel:nth-child(3) { grid-area: c; grid-column: auto; }
+  body.fit.wide .grid > .panel:nth-child(4) { grid-area: d; grid-column: auto; }
 </style>
 </head>
-<body>
+<body data-wide="1">
+<div id="wrap">
 <header>
   <h1>Ruch obrotowy Ziemi, strefy czasowe i czas w Polsce</h1>
   <p class="sub">Ziemia obraca się z zachodu na wschód: 360° w 24 godziny, czyli <b>15° w 1 godzinę</b> i <b>1° w 4 minuty</b>. Rysunki nie są w skali.</p>
@@ -34,6 +50,8 @@
 
 <div class="controls">
   <button class="play" id="play">⏸ Pauza</button>
+  <button id="fit" class="on" title="Zmniejsza stronę tak, żeby wszystkie rysunki były widoczne naraz">🔍 Dopasuj do ekranu</button>
+  <button id="infobtn">📖 Wyjaśnienia</button>
   <span class="clock" id="utc"></span>
   <input type="range" id="t" min="0" max="48" step="0.05" value="6">
   <span>Pora roku w Polsce:</span>
@@ -74,6 +92,7 @@
   </div>
 </div>
 
+</div>
 <script>
 const D2R = Math.PI / 180;
 const DAYS = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
@@ -347,6 +366,26 @@ const q = new URLSearchParams(location.search);
 if (q.has("t")) { t = parseFloat(q.get("t")); playing = false; document.getElementById("play").textContent = "▶ Start"; }
 if (q.get("lato") === "1") summer = true;
 setSeason(summer); requestAnimationFrame(loop);
+/* Dopasowanie do ekranu: stała szerokość strony pomniejszona (zoom) tak, żeby całość zmieściła się w oknie. */
+const WIDE_OK = document.body.dataset.wide === "1";
+let fitOn = true, infoOn = false;
+function fit() {
+  const wrap = document.getElementById("wrap"), body = document.body;
+  body.classList.toggle("fit", fitOn && innerWidth >= 900);
+  body.classList.toggle("showinfo", infoOn || !body.classList.contains("fit"));
+  const wide = WIDE_OK && body.classList.contains("fit") && innerWidth / innerHeight > 1.45;
+  body.classList.toggle("wide", wide);
+  const DESIGN_W = wide ? 1700 : 1100;
+  wrap.style.zoom = 1;
+  if (!body.classList.contains("fit")) return;
+  const z = Math.min(1, (innerHeight - 4) / wrap.offsetHeight, (innerWidth - 16) / DESIGN_W);
+  wrap.style.zoom = Math.max(0.4, z).toFixed(3);
+}
+let fitTimer = null;
+addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 150); });
+document.getElementById("fit").onclick = (e) => { fitOn = !fitOn; e.target.classList.toggle("on", fitOn); fit(); };
+document.getElementById("infobtn").onclick = (e) => { infoOn = !infoOn; e.target.classList.toggle("on", infoOn); fit(); };
+fit();
 </script>
 </body>
 </html>
