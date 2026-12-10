@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruch obiegowy Ziemi — animacja</title>
+<style>
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: #0e1a2b; color: #f3f6fa; }
+  header { padding: 12px 20px 4px; }
+  h1 { margin: 0; font-size: 22px; color: #ffd75e; }
+  .sub { margin: 4px 0 0; font-size: 14px; color: #b9c7d8; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 20px; }
+  button { background: #22406a; color: #fff; border: 1px solid #3d6aa8; border-radius: 6px; padding: 6px 12px; font-size: 15px; cursor: pointer; }
+  button:hover { background: #2f5690; }
+  button.play { background: #2e7d32; border-color: #4caf50; min-width: 110px; }
+  input[type=range] { flex: 1; min-width: 200px; }
+  .date { font-size: 20px; font-weight: bold; color: #ffd75e; min-width: 130px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 20px 12px; }
+  .panel { background: #13243b; border: 1px solid #2a4568; border-radius: 10px; padding: 8px 10px 10px; }
+  .panel.wide { grid-column: 1 / 3; }
+  .panel h2 { margin: 2px 0 6px; font-size: 16px; color: #8fd3ff; }
+  canvas { width: 100%; height: auto; display: block; }
+  .info { font-size: 15px; line-height: 1.45; margin-top: 6px; min-height: 66px; }
+  .info b { color: #ffd75e; }
+  .tip { font-size: 14px; color: #c9d6e6; line-height: 1.45; padding: 0 20px 18px; }
+  .tip b { color: #ffd75e; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .panel.wide { grid-column: 1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ruch obiegowy Ziemi: dlaczego oświetlenie zmienia się w ciągu roku?</h1>
+  <p class="sub">Ziemia obiega Słońce w 1 rok, a jej oś jest cały czas nachylona <b>tak samo</b> (66°34′ do płaszczyzny orbity). Rysunki nie są w skali.</p>
+</header>
+
+<div class="controls">
+  <button class="play" id="play">⏸ Pauza</button>
+  <span class="date" id="date">21 III</span>
+  <input type="range" id="day" min="0" max="364" step="0.25" value="79">
+  <button data-d="79">21 III</button>
+  <button data-d="171">22 VI</button>
+  <button data-d="265">23 IX</button>
+  <button data-d="355">22 XII</button>
+  <label>Tempo
+    <select id="speed">
+      <option value="0.5">wolno</option>
+      <option value="1" selected>normalnie</option>
+      <option value="2.5">szybko</option>
+    </select>
+  </label>
+</div>
+
+<div class="grid">
+  <div class="panel wide">
+    <h2>1. Ziemia na orbicie — oś zawsze nachylona w tę samą stronę</h2>
+    <canvas id="orbit" width="1100" height="340"></canvas>
+    <div class="info" id="info1"></div>
+  </div>
+  <div class="panel">
+    <h2>2. Oświetlenie Ziemi — widok z miejsca oka (Słońce zawsze z lewej)</h2>
+    <canvas id="cross" width="560" height="440"></canvas>
+    <div class="info" id="info2"></div>
+  </div>
+  <div class="panel">
+    <h2>3. Kąt padania promieni w południe = ile ciepła</h2>
+    <canvas id="angle" width="560" height="580"></canvas>
+    <div class="info" id="info3"></div>
+  </div>
+</div>
+
+<div class="tip">
+  <b>Jak oglądać:</b> zatrzymaj animację przyciskami 21 III, 22 VI, 23 IX i 22 XII i porównaj trzy rysunki.
+  <b>Dlaczego na biegunach jest zimno?</b> Nawet latem Słońce jest tam bardzo nisko (najwyżej ok. 23° nad horyzontem),
+  więc ta sama porcja światła rozkłada się na dużą powierzchnię i słabo ją grzeje. Zimą przez pół roku trwa noc polarna,
+  a biały śnieg i lód odbijają dużą część światła.
+</div>
+
+<script>
+const TILT = 23.44, POLAR = 66.56, D2R = Math.PI / 180;
+const MONTHS = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"];
+const MDAYS = [31,28,31,30,31,30,31,31,30,31,30,31];
+let day = 79, playing = true, speed = 1, last = null;
+
+function dateLabel(d) {
+  let n = Math.floor(d) % 365, m = 0;
+  while (n >= MDAYS[m]) { n -= MDAYS[m]; m++; }
+  return (n + 1) + " " + MONTHS[m];
+}
+// Deklinacja Słońca (szkolne przybliżenie): 0 w równonoce, ±23,44 w przesilenia.
+function decl(d) { return TILT * Math.sin(2 * Math.PI * (d - 79) / 365); }
+function latName(phi) {
+  const a = Math.abs(phi);
+  if (a < 0.6) return "równik (0°)";
+  if (Math.abs(a - TILT) < 0.6) return (phi > 0 ? "Zwrotnik Raka (23°26′N)" : "Zwrotnik Koziorożca (23°26′S)");
+  return Math.round(a) + "°" + (phi > 0 ? "N" : "S") + (phi > 0 ? " (między równikiem a Zwrotnikiem Raka)" : " (między równikiem a Zwrotnikiem Koziorożca)");
+}
+function txt(ctx, s, x, y, opt = {}) {
+  ctx.font = (opt.bold ? "bold " : "") + (opt.size || 15) + "px Segoe UI, Arial, sans-serif";
+  ctx.textAlign = opt.align || "left";
+  ctx.textBaseline = opt.base || "middle";
+  if (opt.halo) { ctx.lineWidth = 4; ctx.strokeStyle = opt.halo; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = opt.color || "#f3f6fa";
+  ctx.fillText(s, x, y);
+}
+
+/* ---------- 1. ORBITA ---------- */
+function drawOrbit() {
+  const c = document.getElementById("orbit"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, sx = W / 2, sy = H / 2 + 8, r = 400, e = 17 * D2R;
+  ctx.clearRect(0, 0, W, H);
+  // gwiazdy
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  for (let i = 0; i < 70; i++) { ctx.fillRect((i * 137.5) % W, (i * 71.3) % H, 1.5, 1.5); }
+  // orbita
+  ctx.strokeStyle = "rgba(143,211,255,0.55)"; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+  ctx.beginPath(); ctx.ellipse(sx, sy, r, r * Math.sin(e), 0, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  txt(ctx, "orbita — elipsa (prawie koło)", sx + r - 10, sy - r * Math.sin(e) - 14, { align: "right", size: 14, color: "#8fd3ff" });
+  // kierunek obiegu
+  txt(ctx, "kierunek obiegu: przeciwnie do ruchu wskazówek zegara (patrząc z góry)", 16, H - 16, { size: 14, color: "#b9c7d8" });
+
+  function proj(x, y, z) { return [sx + x, sy - (z * Math.cos(e) + y * Math.sin(e))]; }
+  const marks = [[79, "21 III"], [171, "22 VI"], [265, "23 IX"], [355, "22 XII"]];
+  function alpha(d) { return (90 + 360 * (d - 79) / 365) * D2R; }
+  for (const [d, lab] of marks) {
+    const a = alpha(d), p = proj(r * Math.cos(a), r * Math.sin(a), 0);
+    ctx.fillStyle = "#8fd3ff"; ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, 2 * Math.PI); ctx.fill();
+    const off = 0;
+    const offx = Math.cos(a) > 0.5 ? 72 : (Math.cos(a) < -0.5 ? -72 : (Math.sin(a) < -0.5 ? 70 : -80));
+    txt(ctx, lab, p[0] + offx, p[1] + off, { align: "center", size: 15, bold: true, color: "#ffd75e" });
+  }
+  const a = alpha(day), E = [r * Math.cos(a), r * Math.sin(a), 0];
+  const behind = E[1] > 0;
+  const sun = () => {
+    const g = ctx.createRadialGradient(sx, sy, 5, sx, sy, 58);
+    g.addColorStop(0, "#fff7c2"); g.addColorStop(0.45, "#ffd23f"); g.addColorStop(1, "rgba(255,170,0,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, 58, 0, 2 * Math.PI); ctx.fill();
+    txt(ctx, "Słońce", sx, sy, { align: "center", bold: true, color: "#5a3a00", size: 14 });
+  };
+  const earth = () => {
+    const p = proj(...E), R = 30 - 4 * Math.sin(a);
+    // kierunek Ziemia -> Słońce
+    const len = Math.hypot(...E), s = [-E[0] / len, -E[1] / len, 0];
+    const v = [0, -Math.cos(e), Math.sin(e)];
+    const k = s[0] * v[0] + s[1] * v[1] + s[2] * v[2];
+    const ps = [s[0], -(s[2] * Math.cos(e) + s[1] * Math.sin(e))];
+    const psi = Math.atan2(ps[1], ps[0]);
+    ctx.save(); ctx.translate(p[0], p[1]);
+    ctx.fillStyle = "#24364f"; ctx.beginPath(); ctx.arc(0, 0, R, 0, 2 * Math.PI); ctx.fill();
+    ctx.rotate(psi);
+    ctx.fillStyle = "#4fa3ff";
+    ctx.beginPath(); ctx.arc(0, 0, R, -Math.PI / 2, Math.PI / 2, false);
+    if (k >= 0) ctx.ellipse(0, 0, R * k, R, 0, Math.PI / 2, 3 * Math.PI / 2, false);
+    else ctx.ellipse(0, 0, R * -k, R, 0, Math.PI / 2, -Math.PI / 2, true);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(p[0], p[1], R, 0, 2 * Math.PI); ctx.stroke();
+    // oś: N stale pochylona w stronę +x
+    const N = [Math.sin(TILT * D2R), 0, Math.cos(TILT * D2R)];
+    const pn = [N[0], -(N[2] * Math.cos(e) + N[1] * Math.sin(e))];
+    const L = R + 18;
+    ctx.strokeStyle = "#ff5a5a"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(p[0] - pn[0] * L, p[1] - pn[1] * L); ctx.lineTo(p[0] + pn[0] * L, p[1] + pn[1] * L); ctx.stroke();
+    txt(ctx, "N", p[0] + pn[0] * (L + 10), p[1] + pn[1] * (L + 10), { align: "center", bold: true, color: "#ff8a8a", halo: "#0e1a2b" });
+    // promień do Słońca
+    ctx.strokeStyle = "rgba(255,215,94,0.35)"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 5]);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(p[0], p[1]); ctx.stroke(); ctx.setLineDash([]);
+    // oko: skąd patrzymy na rysunku 2 (z boku, tak żeby Słońce było z lewej)
+    const u = [-s[1], s[0], 0], q = proj(E[0] + u[0] * 95, E[1] + u[1] * 95, 0);
+    ctx.strokeStyle = "rgba(120,255,160,0.8)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#78ffa0"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(q[0], q[1], 13, 8, 0, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#1b5e20"; ctx.beginPath(); ctx.arc(q[0], q[1], 4.5, 0, 2 * Math.PI); ctx.fill();
+    const la = u[0] > 0.5 ? "left" : u[0] < -0.5 ? "right" : "center"; txt(ctx, "oko: stąd patrzymy na rys. 2", q[0] + (la === "left" ? 18 : la === "right" ? -18 : 0), q[1] + (u[1] > 0.5 ? -18 : u[1] < -0.5 ? 20 : 0), { align: la, size: 12.5, bold: true, color: "#78ffa0", halo: "#0e1a2b" });
+  };
+  if (behind) { earth(); sun(); } else { sun(); earth(); }
+  // stała strzałka "oś zawsze tak samo"
+  txt(ctx, "czerwona kreska = oś Ziemi; przez cały rok pochylona w tę samą stronę", 16, 18, { size: 14, color: "#ff9d9d" });
+
+  const d = decl(day);
+  let t;
+  if (Math.abs(d) < 3) t = "Ani półkula północna, ani południowa nie jest zwrócona do Słońca — obie są oświetlone <b>tak samo</b>.";
+  else if (d > 0) t = "Biegun północny i <b>półkula północna</b> są pochylone <b>w stronę Słońca</b> — u nas lato się zbliża lub trwa.";
+  else t = "Biegun północny i <b>półkula północna</b> są odchylone <b>od Słońca</b>, a lepiej oświetlona jest półkula południowa — u nas zima się zbliża lub trwa.";
+  document.getElementById("info1").innerHTML = t + " Zauważ: Ziemia jest najbliżej Słońca na początku stycznia, czyli w naszą zimę — to <b>nie odległość</b> robi pory roku.";
+}
+
+/* ---------- 2. PRZEKRÓJ ---------- */
+function drawCross() {
+  const c = document.getElementById("cross"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, cx = 330, cy = 222, R = 150;
+  ctx.clearRect(0, 0, W, H);
+  const dl = decl(day), dr = dl * D2R;
+  const Nv = [-Math.sin(dr), -Math.cos(dr)], Pv = [Math.cos(dr), -Math.sin(dr)];
+  const pt = (phi, side) => [cx + R * (Math.sin(phi * D2R) * Nv[0] + side * Math.cos(phi * D2R) * Pv[0]),
+                             cy + R * (Math.sin(phi * D2R) * Nv[1] + side * Math.cos(phi * D2R) * Pv[1])];
+  // promienie
+  for (let dy = -R + 12; dy < R; dy += 26) {
+    const x = cx - Math.sqrt(R * R - dy * dy);
+    ctx.strokeStyle = "rgba(255,215,94,0.55)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(12, cy + dy); ctx.lineTo(x, cy + dy); ctx.stroke();
+    ctx.fillStyle = "rgba(255,215,94,0.75)";
+    ctx.beginPath(); ctx.moveTo(x, cy + dy); ctx.lineTo(x - 8, cy + dy - 4); ctx.lineTo(x - 8, cy + dy + 4); ctx.fill();
+  }
+  txt(ctx, "promienie Słońca", 14, 24, { color: "#ffd75e", bold: true });
+  // dysk: dzień
+  ctx.fillStyle = "#3f8fe0"; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fill();
+  // czapy polarne (dzień/noc polarna)
+  const cap = (north) => {
+    const phi0 = 90 - Math.abs(dl), sgn = north ? 1 : -1;
+    ctx.beginPath();
+    for (let f = phi0; f <= 90.01; f += 1) { const p = pt(sgn * f, -1); f === phi0 ? ctx.moveTo(...p) : ctx.lineTo(...p); }
+    for (let f = 90; f >= phi0 - 0.01; f -= 1) { const p = pt(sgn * f, 1); ctx.lineTo(...p); }
+    ctx.closePath();
+  };
+  // noc: prawa połowa
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.clip();
+  ctx.fillStyle = "rgba(10,20,40,0.72)"; ctx.fillRect(cx, cy - R, R, 2 * R);
+  if (Math.abs(dl) > 0.8) {
+    const dayN = dl > 0;
+    cap(true);  ctx.fillStyle = dayN ? "rgba(255,215,94,0.85)" : "rgba(5,10,25,0.85)"; ctx.fill();
+    cap(false); ctx.fillStyle = dayN ? "rgba(5,10,25,0.85)" : "rgba(255,215,94,0.85)"; ctx.fill();
+  }
+  ctx.restore();
+  ctx.strokeStyle = "#cfe3ff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.stroke();
+  txt(ctx, "DZIEŃ", cx - 80, cy - 8, { align: "center", bold: true, size: 17, color: "#fff", halo: "#2a6cb0" });
+  txt(ctx, "NOC", cx + 80, cy - 8, { align: "center", bold: true, size: 17, color: "#fff" });
+  // linie
+  const lines = [[0, "równik", "#ffffff", 2.5], [TILT, "Zw. Raka", "#ffb36b", 1.6], [-TILT, "Zw. Koziorożca", "#ffb36b", 1.6],
+                 [POLAR, "koło podbieg.", "#9fe8ff", 1.6], [-POLAR, "koło podbieg.", "#9fe8ff", 1.6]];
+  for (const [phi, name, col, w] of lines) {
+    const a = pt(phi, -1), b = pt(phi, 1);
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(phi === 0 ? [] : [5, 4]);
+    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.setLineDash([]);
+    txt(ctx, name, b[0] + 6, b[1], { size: 13, color: col, halo: "#13243b" });
+  }
+  // oś
+  const n1 = [cx + Nv[0] * (R + 26), cy + Nv[1] * (R + 26)], s1 = [cx - Nv[0] * (R + 26), cy - Nv[1] * (R + 26)];
+  ctx.strokeStyle = "#ff5a5a"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(...s1); ctx.lineTo(...n1); ctx.stroke();
+  txt(ctx, "N", n1[0] + Nv[0] * 12, n1[1] + Nv[1] * 12, { align: "center", bold: true, color: "#ff8a8a" });
+  txt(ctx, "S", s1[0] - Nv[0] * 12, s1[1] - Nv[1] * 12, { align: "center", bold: true, color: "#ff8a8a" });
+  // punkt podsłoneczny 90°
+  const sp = [cx - R, cy];
+  ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(40, cy); ctx.lineTo(sp[0], cy); ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeRect(sp[0] - 14, cy - 14, 14, 14);
+  txt(ctx, "90°", sp[0] - 22, cy - 26, { align: "center", bold: true, color: "#ff6b6b", halo: "#13243b" });
+  // podpisy czap
+  if (Math.abs(dl) > 4) {
+    const top = [cx + Nv[0] * (R + 52), cy + Nv[1] * (R + 52)], bot = [cx - Nv[0] * (R + 52), cy - Nv[1] * (R + 52)];
+    txt(ctx, dl > 0 ? "dzień polarny" : "noc polarna", top[0] + 70, Math.max(16, top[1] + 6), { align: "center", bold: true, color: dl > 0 ? "#ffd75e" : "#9fb4d0" });
+    txt(ctx, dl > 0 ? "noc polarna" : "dzień polarny", bot[0] + 70, Math.min(H - 14, bot[1] - 6), { align: "center", bold: true, color: dl > 0 ? "#9fb4d0" : "#ffd75e" });
+  }
+  let t = "Promienie padają pod <b>kątem prostym (90°)</b> na: <b>" + latName(dl) + "</b>. ";
+  if (Math.abs(dl) < 0.6) t += "Granica dnia i nocy przechodzi przez <b>oba bieguny</b> — wszędzie dzień i noc po 12 godzin.";
+  else if (dl > 0) t += "Za kołem podbiegunowym N Ziemia obraca się, a Słońce i tak nie zachodzi — <b>dzień polarny</b>. Za kołem S — <b>noc polarna</b>.";
+  else t += "Za kołem podbiegunowym N Słońce w ogóle nie wschodzi — <b>noc polarna</b>. Za kołem S — <b>dzień polarny</b>.";
+  const tow = Math.sin((90 + 360 * (day - 79) / 365) * D2R);
+  if (Math.abs(tow) > 0.35) txt(ctx, tow > 0 ? "biegun N pochylony w naszą stronę (do oka)" : "biegun N pochylony od nas (od oka)", 10, H - 12, { align: "left", size: 13, bold: true, color: "#78ffa0" });
+  t += "<br><i>Dlaczego oś wygląda tu inaczej niż na rys. 1?</i> Oś się nie obraca — to <b>oko obchodzi Słońce razem z Ziemią</b>, żeby Słońce było zawsze z lewej. W czerwcu widzimy oś pochyloną do Słońca, w grudniu od Słońca, a w dniach równonocy oś jest pochylona <b>do nas albo od nas</b>, więc z tego miejsca wygląda na prostą.";
+  document.getElementById("info2").innerHTML = t;
+}
+
+/* ---------- 3. KĄT PADANIA ---------- */
+function drawAngle() {
+  const c = document.getElementById("angle"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const dl = decl(day);
+  const places = [["Równik", 0], ["Polska (Warszawa, 52°N)", 52.2], ["Biegun północny", 90], ["Biegun południowy", -90]];
+  const rowH = H / 4, BW = 34, D = 100;
+  places.forEach(([name, phi], i) => {
+    const y0 = i * rowH, gy = y0 + rowH - 22, gx = 150;
+    const h = 90 - Math.abs(phi - dl);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, y0 + 2, 330, rowH - 4); ctx.clip();
+    if (Math.abs(h) < 1) {
+      ctx.fillStyle = "rgba(255,180,90,0.18)"; ctx.fillRect(0, y0 + 2, 330, rowH - 4);
+      ctx.restore();
+      txt(ctx, "Słońce na horyzoncie (0°)", 340, y0 + 26, { size: 14, bold: true, color: "#ffb36b" });
+      txt(ctx, "krąży nisko przy ziemi —", 340, y0 + 52, { size: 13, color: "#c9d6e6" });
+      txt(ctx, "prawie nie grzeje", 340, y0 + 70, { size: 13, color: "#c9d6e6" });
+    } else if (h > 0) {
+      const hr = h * D2R, len = BW / Math.sin(hr), d = [Math.cos(hr), Math.sin(hr)];
+      const A = [gx - len / 2, gy], B = [gx + len / 2, gy];
+      ctx.fillStyle = "rgba(255,215,94,0.45)";
+      ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.lineTo(B[0] - D * d[0], B[1] - D * d[1]); ctx.lineTo(A[0] - D * d[0], A[1] - D * d[1]); ctx.closePath(); ctx.fill();
+      // ogrzany fragment gruntu
+      const k = Math.sin(hr);
+      ctx.fillStyle = `rgba(255,${Math.round(90 + 120 * (1 - k))},40,${0.35 + 0.65 * k})`;
+      ctx.fillRect(A[0], gy - 6, len, 10);
+      ctx.restore();
+      txt(ctx, (Math.abs(phi) === 90 ? "Słońce cały dzień na: " : "Słońce w południe: ") + Math.round(h) + "°", 340, y0 + 26, { size: 14 });
+      txt(ctx, "ogrzewanie:", 340, y0 + 52, { size: 14, color: "#c9d6e6" });
+      ctx.fillStyle = "#33475f"; ctx.fillRect(430, y0 + 44, 110, 16);
+      ctx.fillStyle = `rgb(255,${Math.round(90 + 120 * (1 - k))},40)`; ctx.fillRect(430, y0 + 44, 110 * k, 16);
+      const msg = k > 0.85 ? ["promienie stromo,", "mała plama → gorąco"] : (k > 0.45 ? ["promienie ukośnie,", "większa plama → cieplej"] : ["promienie bardzo ukośnie,", "światło „rozlane” → zimno"]);
+      txt(ctx, msg[0], 340, y0 + 80, { size: 13, color: "#c9d6e6" });
+      txt(ctx, msg[1], 340, y0 + 98, { size: 13, color: "#c9d6e6" });
+    } else {
+      ctx.fillStyle = "rgba(5,10,25,0.7)"; ctx.fillRect(0, y0 + 2, 330, rowH - 4);
+      ctx.restore();
+      txt(ctx, "Słońce w ogóle nie wschodzi", 340, y0 + 26, { size: 14, bold: true, color: "#9fb4d0" });
+      txt(ctx, "NOC POLARNA", 340, y0 + 52, { size: 14, bold: true, color: "#9fb4d0" });
+      txt(ctx, "brak ogrzewania przez Słońce", 340, y0 + 76, { size: 13, color: "#9fb4d0" });
+    }
+    // grunt
+    ctx.strokeStyle = Math.abs(phi) === 90 ? "#e8f4ff" : "#7fbf5a"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(20, gy + 5); ctx.lineTo(310, gy + 5); ctx.stroke();
+    txt(ctx, name, 20, y0 + 18, { bold: true, color: "#8fd3ff", size: 15 });
+    if (i < 3) { ctx.strokeStyle = "#2a4568"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, y0 + rowH); ctx.lineTo(W, y0 + rowH); ctx.stroke(); }
+  });
+  document.getElementById("info3").innerHTML =
+    "Każda żółta wiązka to <b>ta sama porcja światła</b>. Gdy Słońce jest wysoko, światło pada na mały kawałek ziemi i mocno go grzeje. " +
+    "Gdy jest nisko, to samo światło rozkłada się na dużą powierzchnię — dlatego <b>przy biegunach jest zimno</b> nawet w dzień polarny.";
+}
+
+function render() {
+  document.getElementById("date").textContent = dateLabel(day);
+  document.getElementById("day").value = day;
+  drawOrbit(); drawCross(); drawAngle();
+}
+function loop(ts) {
+  if (last !== null && playing) { day = (day + (ts - last) / 1000 * 14 * speed) % 365; render(); }
+  last = ts; requestAnimationFrame(loop);
+}
+document.getElementById("play").onclick = (e) => { playing = !playing; e.target.textContent = playing ? "⏸ Pauza" : "▶ Start"; };
+document.getElementById("day").oninput = (e) => { day = parseFloat(e.target.value); render(); };
+document.getElementById("speed").onchange = (e) => { speed = parseFloat(e.target.value); };
+document.querySelectorAll("button[data-d]").forEach(b => b.onclick = () => {
+  day = parseFloat(b.dataset.d); playing = false; document.getElementById("play").textContent = "▶ Start"; render();
+});
+const q = new URLSearchParams(location.search);
+if (q.has("d")) { day = parseFloat(q.get("d")); playing = false; document.getElementById("play").textContent = "▶ Start"; }
+render(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruch obrotowy Ziemi i czas — animacja</title>
+<style>
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: #0e1a2b; color: #f3f6fa; }
+  header { padding: 12px 20px 4px; }
+  h1 { margin: 0; font-size: 22px; color: #ffd75e; }
+  .sub { margin: 4px 0 0; font-size: 14px; color: #b9c7d8; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 20px; }
+  button { background: #22406a; color: #fff; border: 1px solid #3d6aa8; border-radius: 6px; padding: 6px 12px; font-size: 15px; cursor: pointer; }
+  button:hover { background: #2f5690; }
+  button.play { background: #2e7d32; border-color: #4caf50; min-width: 110px; }
+  button.on { background: #b8860b; border-color: #ffd75e; }
+  input[type=range] { flex: 1; min-width: 200px; }
+  .clock { font-size: 18px; font-weight: bold; color: #ffd75e; min-width: 190px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 20px 12px; }
+  .panel { background: #13243b; border: 1px solid #2a4568; border-radius: 10px; padding: 8px 10px 10px; }
+  .panel.wide { grid-column: 1 / 3; }
+  .panel h2 { margin: 2px 0 6px; font-size: 16px; color: #8fd3ff; }
+  canvas { width: 100%; height: auto; display: block; }
+  .info { font-size: 15px; line-height: 1.45; margin-top: 6px; }
+  .info b { color: #ffd75e; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .panel.wide { grid-column: 1; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ruch obrotowy Ziemi, strefy czasowe i czas w Polsce</h1>
+  <p class="sub">Ziemia obraca się z zachodu na wschód: 360° w 24 godziny, czyli <b>15° w 1 godzinę</b> i <b>1° w 4 minuty</b>. Rysunki nie są w skali.</p>
+</header>
+
+<div class="controls">
+  <button class="play" id="play">⏸ Pauza</button>
+  <span class="clock" id="utc"></span>
+  <input type="range" id="t" min="0" max="48" step="0.05" value="6">
+  <span>Pora roku w Polsce:</span>
+  <button id="winter" class="on">❄ zima (22 XII, czas zimowy)</button>
+  <button id="summer">☀ lato (22 VI, czas letni)</button>
+  <button id="rise">🌅 wschód nad Polską</button>
+  <button id="set">🌇 zachód nad Polską</button>
+  <label>Tempo
+    <select id="speed">
+      <option value="0.08">bardzo wolno</option>
+      <option value="0.5">wolno</option>
+      <option value="1" selected>normalnie</option>
+      <option value="3">szybko</option>
+    </select>
+  </label>
+</div>
+
+<div class="grid">
+  <div class="panel">
+    <h2>1. Ziemia widziana znad bieguna północnego (w dniu równonocy)</h2>
+    <canvas id="polar" width="560" height="500"></canvas>
+    <div class="info" id="info1"></div>
+  </div>
+  <div class="panel">
+    <h2>3. Polska na mapie stref czasowych</h2>
+    <canvas id="poland" width="560" height="560"></canvas>
+    <div class="info" id="info3"></div>
+  </div>
+  <div class="panel wide">
+    <h2>2. 24 strefy czasowe (co 15°) — Słońce „wędruje” na zachód, a godzina na wschodzie jest późniejsza</h2>
+    <canvas id="zones" width="1100" height="250"></canvas>
+    <div class="info" id="info2"></div>
+  </div>
+  <div class="panel wide">
+    <h2>4. Po co jest czas letni i zimowy? (Warszawa: kiedy jest jasno)</h2>
+    <canvas id="dst" width="1100" height="300"></canvas>
+    <div class="info" id="info4"></div>
+  </div>
+</div>
+
+<script>
+const D2R = Math.PI / 180;
+const DAYS = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
+let t = 6, playing = true, speed = 1, last = null, summer = false;
+
+const mod = (a, n) => ((a % n) + n) % n;
+function hm(h) { h = mod(h, 24); let H = Math.floor(h), M = Math.round((h - H) * 60); if (M === 60) { H = (H + 1) % 24; M = 0; } return H + ":" + String(M).padStart(2, "0"); }
+function dayName(h) { return DAYS[mod(Math.floor(h / 24), 7)]; }
+function txt(ctx, s, x, y, opt = {}) {
+  ctx.font = (opt.bold ? "bold " : "") + (opt.size || 15) + "px Segoe UI, Arial, sans-serif";
+  ctx.textAlign = opt.align || "left"; ctx.textBaseline = opt.base || "middle";
+  if (opt.halo) { ctx.lineWidth = 4; ctx.strokeStyle = opt.halo; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = opt.color || "#f3f6fa"; ctx.fillText(s, x, y);
+}
+const plOff = () => summer ? 2 : 1;
+
+const CITIES = [
+  ["Londyn", 0, 51.5, 0], ["Warszawa", 21.0, 52.2, null], ["Nowy Jork", -74.0, 40.7, -5],
+  ["Tokio", 139.7, 35.7, 9], ["Moskwa", 37.6, 55.8, 3], ["Pekin", 116.4, 39.9, 8]
+];
+
+/* ---------- 1. WIDOK Z BIEGUNA ---------- */
+function drawPolar() {
+  const c = document.getElementById("polar"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, cx = 272, cy = 255, R = 175;
+  ctx.clearRect(0, 0, W, H);
+  // kąt (math, CCW, y w górę) dla długości lam: południe (12:00) po lewej
+  const ang = (lam) => Math.PI + ((t + lam / 15) - 12) * 15 * D2R;
+  const P = (lam, r) => { const a = ang(lam); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+  // promienie
+  for (let dy = -R + 15; dy < R; dy += 30) {
+    const x = cx - Math.sqrt(R * R - dy * dy) - 6;
+    ctx.strokeStyle = "rgba(255,215,94,0.5)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(8, cy + dy); ctx.lineTo(Math.max(20, x - 40), cy + dy); ctx.stroke();
+  }
+  txt(ctx, "Słońce", 10, 22, { bold: true, color: "#ffd75e" }); txt(ctx, "← z tej strony", 10, 42, { size: 13, color: "#ffd75e" });
+  // strefy
+  for (let n = -12; n <= 12; n++) {
+    const a0 = Math.max(-180, 15 * n - 7.5), a1 = Math.min(180, 15 * n + 7.5);
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    for (let l = a0; l <= a1 + 0.01; l += 1.5) ctx.lineTo(...P(l, R));
+    ctx.closePath();
+    ctx.fillStyle = mod(n, 2) ? "#3f8fe0" : "#5aa6f0"; ctx.fill();
+  }
+  // noc
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.clip();
+  ctx.fillStyle = "rgba(8,16,34,0.7)"; ctx.fillRect(cx, cy - R, R, 2 * R); ctx.restore();
+  ctx.strokeStyle = "#cfe3ff"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.stroke();
+  // Greenwich i linia zmiany daty
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "#ffffff"; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(...P(0, R)); ctx.stroke();
+  ctx.strokeStyle = "#ff4d4d"; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(...P(180, R)); ctx.stroke();
+  const g = P(0, R + 18), l = P(180, R + 18);
+  txt(ctx, "0° Greenwich", g[0], g[1], { align: "center", size: 12.5, bold: true, halo: "#13243b" });
+  txt(ctx, "180° linia zmiany daty", l[0], l[1], { align: "center", size: 12.5, bold: true, color: "#ff8080", halo: "#13243b" });
+  // miasta
+  for (const [name, lon, lat] of CITIES) {
+    const p = P(lon, Math.min(R - 6, R * 1.55 * (90 - lat) / 90));
+    const solar = t + lon / 15;
+    ctx.fillStyle = name === "Warszawa" ? "#ff3b3b" : "#fff";
+    ctx.beginPath(); ctx.arc(p[0], p[1], name === "Warszawa" ? 6 : 4, 0, 2 * Math.PI); ctx.fill();
+    txt(ctx, name + " " + hm(solar), p[0] + 8, p[1] - 9, { size: 12.5, bold: name === "Warszawa", color: name === "Warszawa" ? "#ffd75e" : "#fff", halo: "#13243b" });
+  }
+  // strzałka obrotu
+  ctx.strokeStyle = "#ffd75e"; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(cx, cy, 34, -0.3, -2.6, true); ctx.stroke();
+  const ea = -2.6; const ex = cx + 34 * Math.cos(ea), ey = cy + 34 * Math.sin(ea);
+  ctx.fillStyle = "#ffd75e"; ctx.beginPath(); ctx.moveTo(ex - 9, ey + 3); ctx.lineTo(ex + 3, ey - 8); ctx.lineTo(ex + 5, ey + 7); ctx.fill();
+  txt(ctx, "N", cx, cy, { align: "center", bold: true, color: "#fff", halo: "#13243b" });
+  // stałe podpisy
+  txt(ctx, "ŚWIT (wschód Słońca)", cx, cy - R - 26, { align: "center", bold: true, color: "#ffb36b" });
+  txt(ctx, "ZMIERZCH (zachód Słońca)", cx, cy + R + 26, { align: "center", bold: true, color: "#ff8a5b" });
+  txt(ctx, "POŁUDNIE", cx - R - 4, cy + R * 0.45, { align: "right", bold: true, color: "#ffd75e", size: 13 });
+  txt(ctx, "12:00", cx - R - 4, cy + R * 0.45 + 17, { align: "right", color: "#ffd75e", size: 13 });
+  txt(ctx, "ŚRODEK NOCY", cx + R + 4, cy + R * 0.45, { bold: true, color: "#9fb4d0", size: 13 });
+  txt(ctx, "0:00", cx + R + 4, cy + R * 0.45 + 17, { color: "#9fb4d0", size: 13 });
+  txt(ctx, "DZIEŃ", cx - 132, cy + 14, { align: "center", bold: true, size: 17, halo: "#2a6cb0" });
+  txt(ctx, "NOC", cx + 132, cy + 14, { align: "center", bold: true, size: 17 });
+
+  const ws = t + 21 / 15, wp = mod(ws, 24);
+  let phase = (wp >= 5.5 && wp < 6.5) ? "świt" : (wp >= 17.5 && wp < 18.5) ? "zmierzch" : (wp >= 6.5 && wp < 17.5) ? "dzień" : "noc";
+  document.getElementById("info1").innerHTML =
+    "Strzałka pokazuje obrót: <b>przeciwnie do ruchu wskazówek zegara</b> (z zachodu na wschód). Miasto <b>wjeżdża</b> w jasną część → ma <b>świt</b>; " +
+    "<b>wyjeżdża</b> z niej → ma <b>zmierzch</b>. Przy miastach jest ich <b>czas słoneczny</b>. Dokładne godziny wschodu i zachodu w Polsce latem i zimą są na mapie Polski obok.";
+}
+
+/* ---------- 2. PASEK STREF ---------- */
+function drawZones() {
+  const c = document.getElementById("zones"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, x0 = 20, x1 = W - 20, y0 = 40, y1 = 175;
+  const X = (lon) => x0 + (lon + 180) / 360 * (x1 - x0);
+  ctx.clearRect(0, 0, W, H);
+  for (let n = -12; n <= 12; n++) {
+    const a0 = Math.max(-180, 15 * n - 7.5), a1 = Math.min(180, 15 * n + 7.5);
+    const local = t + n;
+    ctx.fillStyle = mod(n, 2) ? "#2f6db0" : "#3f82c8"; ctx.fillRect(X(a0), y0, X(a1) - X(a0), y1 - y0);
+    // noc
+    const lp = mod(local, 24);
+    if (lp < 6 || lp >= 18) { ctx.fillStyle = "rgba(8,16,34,0.65)"; ctx.fillRect(X(a0), y0, X(a1) - X(a0), y1 - y0); }
+    const xm = (X(a0) + X(a1)) / 2;
+    txt(ctx, (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.abs(n), xm, y0 - 12, { align: "center", size: 12, color: "#b9c7d8" });
+    if (Math.abs(n) < 12) {
+      txt(ctx, String(Math.floor(lp)), xm, y0 + 18, { align: "center", size: 13, bold: true });
+    }
+    if (n === 1) { ctx.strokeStyle = "#ffd75e"; ctx.lineWidth = 3; ctx.strokeRect(X(a0), y0, X(a1) - X(a0), y1 - y0); }
+  }
+  txt(ctx, "UTC", x0, y0 - 28, { size: 12, color: "#b9c7d8" });
+
+  // linia zmiany daty i Greenwich
+  ctx.strokeStyle = "#ff4d4d"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(X(180) - 1, y0 - 4); ctx.lineTo(X(180) - 1, y1 + 4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(X(-180) + 1, y0 - 4); ctx.lineTo(X(-180) + 1, y1 + 4); ctx.stroke();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(0), y1); ctx.stroke();
+  // Słońce w południe
+  const noonLon = mod((12 - t) * 15 + 180, 360) - 180, sxp = X(noonLon);
+  ctx.fillStyle = "#ffd23f"; ctx.beginPath(); ctx.arc(sxp, y1 - 26, 11, 0, 2 * Math.PI); ctx.fill();
+  txt(ctx, "tu jest południe", sxp, y1 - 6, { align: "center", size: 12, bold: true, color: "#ffd75e", halo: "#13243b" });
+  // miasta
+  for (const [name, lon, lat] of CITIES) {
+    const x = X(lon), y = y0 + 44 + (name === "Moskwa" ? 22 : 0) + (name === "Pekin" ? 22 : 0);
+    ctx.fillStyle = name === "Warszawa" ? "#ff3b3b" : "#fff"; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * Math.PI); ctx.fill();
+    txt(ctx, name, x + 6, y, { size: 12, bold: name === "Warszawa", halo: "#13243b" });
+  }
+  // daty po obu stronach linii
+  txt(ctx, "UTC−12: " + dayName(t - 12), x0, y1 + 22, { size: 13, color: "#ff9d9d" });
+  txt(ctx, dayName(t + 12) + " :UTC+12", x1, y1 + 22, { align: "right", size: 13, color: "#ff9d9d" });
+  txt(ctx, "Polska: strefa UTC+1 (żółta ramka)", X(15), y1 + 22, { align: "center", size: 13, bold: true, color: "#ffd75e" });
+  document.getElementById("info2").innerHTML =
+    "Ziemia obraca się na wschód, więc „południe” (Słońce) przesuwa się na <b>zachód</b>. Każda strefa ma 15° i różni się od sąsiedniej o <b>1 godzinę</b>: " +
+    "na wschód godzina jest <b>późniejsza</b>, na zachód <b>wcześniejsza</b>. Po dwóch stronach <b>linii zmiany daty</b> (czerwone linie, 180°) godzina jest podobna, ale <b>dzień tygodnia jest inny</b>.";
+}
+
+/* ---------- 3. POLSKA ---------- */
+const PL = [[14.12,53.92],[14.4,53.3],[14.15,52.85],[14.6,52.6],[14.7,52.1],[14.75,51.6],[15.0,51.1],[14.82,50.87],[15.3,51.0],[16.0,50.65],[16.4,50.65],[16.2,50.4],[16.6,50.1],[16.95,50.3],[17.7,50.3],[18.0,50.0],[18.6,49.9],[18.85,49.5],[19.5,49.6],[20.0,49.2],[20.9,49.35],[22.0,49.2],[22.56,49.08],[22.7,49.6],[23.4,50.3],[24.1,50.67],[24.15,50.86],[23.6,51.5],[23.65,52.1],[23.2,52.3],[23.9,52.7],[23.5,53.95],[22.8,54.36],[19.6,54.45],[18.7,54.4],[18.5,54.75],[17.0,54.75],[16.0,54.25],[14.12,53.92]];
+function drawPoland() {
+  const c = document.getElementById("poland"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, k = 44, X = (lon) => 20 + (lon - 13.3) * k, Y = (lat) => 30 + (55.0 - lat) * k * 1.6;
+  ctx.clearRect(0, 0, W, H);
+  // strefy w tle
+  ctx.fillStyle = "rgba(63,130,200,0.35)"; ctx.fillRect(0, 0, X(22.5), H - 115);
+  ctx.fillStyle = "rgba(255,160,60,0.30)"; ctx.fillRect(X(22.5), 0, W - X(22.5), H - 115);
+  // dzień / świt / zmierzch / noc nad Polską (pas oświetlenia)
+  const step = 5;
+  for (let y = 0; y < H - 115; y += step) for (let x = 0; x < W; x += step) {
+    const lon = 13.3 + (x + step / 2 - 20) / k, lat = 55 - (y + step / 2 - 30) / (k * 1.6);
+    const h = sunAlt(lon, lat);
+    if (h >= 4) continue;
+    if (h <= -7) ctx.fillStyle = "rgba(5,10,25,0.74)";
+    else if (h < -0.83) { const f = (h + 7) / 6.17; ctx.fillStyle = `rgba(${Math.round(40 + 120 * f)},${Math.round(25 + 40 * f)},${Math.round(70 - 20 * f)},${0.72 - 0.3 * f})`; }
+    else { const f = (h + 0.83) / 4.83; ctx.fillStyle = `rgba(255,150,40,${0.5 * (1 - f)})`; }
+    ctx.fillRect(x, y, step, step);
+  }
+  txt(ctx, "strefa UTC+1", X(18), 16, { align: "center", bold: true, color: "#8fd3ff" });
+  txt(ctx, "strefa UTC+2", X(24.0), 16, { align: "center", bold: true, color: "#ffb36b" });
+  // kontur Polski
+  ctx.beginPath(); PL.forEach(([lo, la], i) => i ? ctx.lineTo(X(lo), Y(la)) : ctx.moveTo(X(lo), Y(la))); ctx.closePath();
+  ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+  // wschodni skrawek w UTC+2
+  ctx.save(); ctx.clip(); ctx.fillStyle = "rgba(255,160,60,0.55)"; ctx.fillRect(X(22.5), 0, W, H); ctx.restore();
+  // południki
+  ctx.setLineDash([6, 5]); ctx.lineWidth = 2;
+  ctx.strokeStyle = "#ffd75e"; ctx.beginPath(); ctx.moveTo(X(15), 30); ctx.lineTo(X(15), H - 120); ctx.stroke();
+  ctx.strokeStyle = "#ff8a5b"; ctx.beginPath(); ctx.moveTo(X(22.5), 30); ctx.lineTo(X(22.5), H - 120); ctx.stroke();
+  ctx.setLineDash([]);
+  txt(ctx, "15°E", X(15), H - 104, { align: "center", size: 12.5, color: "#ffd75e" });
+  txt(ctx, "środek strefy", X(15), H - 88, { align: "center", size: 12, color: "#ffd75e" });
+  txt(ctx, "22°30′E", X(22.5), H - 104, { align: "center", size: 12.5, color: "#ff8a5b" });
+  txt(ctx, "granica stref", X(22.5), H - 88, { align: "center", size: 12, color: "#ff8a5b" });
+  // miejsca
+  const off = plOff(), official = t + off;
+  const places = [["Zgorzelec", 15.0, 51.15], ["Warszawa", 21.0, 52.23], ["wsch. kraniec", 24.15, 50.87]];
+  for (const [name, lon, lat] of places) {
+    const x = X(lon), y = Y(lat);
+    ctx.fillStyle = "#ff3b3b"; ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI); ctx.fill();
+    const al = name === "wsch. kraniec" ? "right" : "left", dx = al === "right" ? -8 : 8;
+    const [rise, set] = sunTimes(lon, lat), hNow = sunAlt(lon, lat);
+    const state = hNow > 4 ? "dzień" : hNow > -0.83 ? (mod(t + lon / 15, 24) < 12 ? "wschód Słońca!" : "zachód Słońca!") : hNow > -7 ? (mod(t + lon / 15, 24) < 12 ? "świt" : "zmierzch") : "noc";
+    txt(ctx, name + " — " + state, x + dx, y - 40, { align: al, bold: true, size: 13.5, halo: "#13243b" });
+    txt(ctx, "czas słoneczny " + hm(t + lon / 15), x + dx, y - 23, { align: al, size: 12.5, color: "#ffd75e", halo: "#13243b" });
+    txt(ctx, "wschód " + hm(rise + off) + " · zachód " + hm(set + off), x + dx, y - 7, { align: al, size: 12.5, color: "#ffb36b", halo: "#13243b" });
+  }
+  txt(ctx, summer ? "22 czerwca" : "22 grudnia", W - 14, 40, { align: "right", bold: true, size: 14, color: "#fff", halo: "#13243b" });
+  // zegarek urzędowy
+  ctx.fillStyle = "#0e1a2b"; ctx.fillRect(20, H - 48, W - 40, 40);
+  ctx.strokeStyle = "#ffd75e"; ctx.lineWidth = 2; ctx.strokeRect(20, H - 48, W - 40, 40);
+  txt(ctx, "⌚ Zegarki w całej Polsce (czas urzędowy, " + (summer ? "letni UTC+2" : "zimowy UTC+1") + "): " + hm(official), W / 2, H - 28, { align: "center", bold: true, size: 15, color: "#ffd75e" });
+  const noonWaw = 12 - 21 / 15 + off, noonE = 12 - 24.15 / 15 + off, noonZ = 12 - 15 / 15 + off;
+  document.getElementById("info3").innerHTML =
+    "Polska leży między ok. 14°E a 24°E. Prawie cała jest w strefie <b>UTC+1</b> (czas <b>środkowoeuropejski</b>), a <b>wschodnie krańce</b> (na wschód od 22°30′E) " +
+    "leżą już w strefie UTC+2. Mimo to w całym kraju zegarki pokazują <b>tę samą godzinę — czas urzędowy</b>. Za to Słońce góruje w różnych miejscach o różnej porze " +
+    "(według zegarka teraz): Zgorzelec <b>" + hm(noonZ) + "</b>, Warszawa <b>" + hm(noonWaw) + "</b>, wschodni kraniec <b>" + hm(noonE) + "</b>. " +
+    "<br><b>Pas świtu i zmierzchu</b> (pomarańczowy) przesuwa się nad Polską <b>ze wschodu na zachód</b>, bo Ziemia obraca się z zachodu na wschód: " +
+    "na wschodnim krańcu Słońce wschodzi i zachodzi ok. <b>36 minut wcześniej</b> niż w Zgorzelcu. Użyj przycisków „🌅 wschód” i „🌇 zachód”.";
+}
+function sunDec() { return (summer ? 23.44 : -23.44) * D2R; }
+function sunAlt(lon, lat) {
+  const Hh = ((t + lon / 15) - 12) * 15 * D2R, f = lat * D2R, d = sunDec();
+  return Math.asin(Math.sin(f) * Math.sin(d) + Math.cos(f) * Math.cos(d) * Math.cos(Hh)) / D2R;
+}
+// wschód i zachód (UTC, w godzinach) dla pierwszego dnia lata lub zimy
+function sunTimes(lon, lat) {
+  const f = lat * D2R, d = sunDec();
+  const H0 = Math.acos((Math.sin(-0.833 * D2R) - Math.sin(f) * Math.sin(d)) / (Math.cos(f) * Math.cos(d))) / D2R;
+  return [12 - H0 / 15 - lon / 15, 12 + H0 / 15 - lon / 15];
+}
+function jumpTo(which) {
+  const [rise, set] = sunTimes(21.0, 52.23);
+  t = mod((which === "rise" ? rise : set) - 0.75, 24) + 24 * Math.floor(t / 24);
+  speed = 0.08; document.getElementById("speed").value = "0.08";
+  playing = true; document.getElementById("play").textContent = "⏸ Pauza"; render();
+}
+
+/* ---------- 4. CZAS LETNI ---------- */
+function drawDst() {
+  const c = document.getElementById("dst"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, x0 = 220, x1 = W - 30, X = (h) => x0 + h / 24 * (x1 - x0);
+  ctx.clearRect(0, 0, W, H);
+  // Warszawa, wschód i zachód Słońca w UTC (w przybliżeniu)
+  const rows = [
+    ["czerwiec, czas zimowy (UTC+1)", 2.23, 19.02, 1, !summer ? "" : "", false],
+    ["czerwiec, czas letni (UTC+2)", 2.23, 19.02, 2, "", true],
+    ["grudzień, czas zimowy (UTC+1)", 6.73, 14.42, 1, "", true],
+    ["grudzień, gdyby był letni (UTC+2)", 6.73, 14.42, 2, "", false]
+  ];
+  for (let h = 0; h <= 24; h += 3) {
+    txt(ctx, h + ":00", X(h), 18, { align: "center", size: 12, color: "#b9c7d8" });
+    ctx.strokeStyle = "rgba(255,255,255,0.12)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(h), 28); ctx.lineTo(X(h), H - 30); ctx.stroke();
+  }
+  rows.forEach(([label, rise, set, off, _, used], i) => {
+    const y = 40 + i * 58, hgt = 34;
+    ctx.fillStyle = "#1a2f4d"; ctx.fillRect(X(0), y, X(24) - X(0), hgt);
+    const r = rise + off, s = set + off;
+    ctx.fillStyle = "#ffd75e"; ctx.fillRect(X(r), y, X(s) - X(r), hgt);
+    // sen 22:00–7:00
+    ctx.fillStyle = "rgba(120,90,200,0.55)";
+    ctx.fillRect(X(0), y + hgt - 8, X(7) - X(0), 8); ctx.fillRect(X(22), y + hgt - 8, X(24) - X(22), 8);
+    // szkoła 8:00
+    ctx.strokeStyle = "#ff5a5a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(7.75), y - 3); ctx.lineTo(X(7.75), y + hgt + 3); ctx.stroke();
+    txt(ctx, label, 10, y + 11, { size: 13.5, bold: used, color: used ? "#fff" : "#9fb4d0" });
+    txt(ctx, used ? "✔ tak jest naprawdę" : "✘ tak nie robimy", 10, y + 29, { size: 12.5, color: used ? "#7fdc7f" : "#ff9d9d" });
+    txt(ctx, "wschód " + hm(r), X(r) + 4, y + 13, { size: 12, bold: true, color: "#3a2a00" });
+    txt(ctx, "zachód " + hm(s), X(s) - 4, y + 13, { align: "right", size: 12, bold: true, color: "#3a2a00" });
+  });
+  txt(ctx, "żółte = jasno (Słońce nad horyzontem)    fioletowe = sen (22:00–7:00)    czerwona kreska = wyjście do szkoły (7:45)", 10, H - 12, { size: 12.5, color: "#c9d6e6" });
+  document.getElementById("info4").innerHTML =
+    "<b>Latem</b> Słońce wschodzi bardzo wcześnie, kiedy śpimy. Dlatego w <b>ostatnią niedzielę marca</b> przesuwamy zegarki <b>o 1 godzinę do przodu</b> (2:00 → 3:00): " +
+    "wieczorem jest dłużej jasno i mniej światła „przesypiamy”, a mniej potrzeba lamp. To <b>czas letni = wschodnioeuropejski (UTC+2)</b>. " +
+    "<b>Zimą</b> dzień jest krótki — przy czasie letnim rano do szkoły szłoby się po ciemku do ok. 8:45. Dlatego w <b>ostatnią niedzielę października</b> cofamy zegarki (3:00 → 2:00): " +
+    "wraca <b>czas zimowy = środkowoeuropejski (UTC+1)</b>.";
+}
+
+function render() {
+  const d = dayName(t);
+  document.getElementById("utc").textContent = "UTC (Londyn): " + hm(t) + ", " + d;
+  document.getElementById("t").value = mod(t, 48);
+  drawPolar(); drawZones(); drawPoland(); drawDst();
+}
+function loop(ts) {
+  if (last !== null && playing) { t = mod(t + (ts - last) / 1000 * 1.2 * speed, 48); render(); }
+  last = ts; requestAnimationFrame(loop);
+}
+document.getElementById("play").onclick = (e) => { playing = !playing; e.target.textContent = playing ? "⏸ Pauza" : "▶ Start"; };
+document.getElementById("t").oninput = (e) => { t = parseFloat(e.target.value); render(); };
+document.getElementById("speed").onchange = (e) => { speed = parseFloat(e.target.value); };
+const setSeason = (s) => { summer = s; document.getElementById("summer").classList.toggle("on", s); document.getElementById("winter").classList.toggle("on", !s); render(); };
+document.getElementById("winter").onclick = () => setSeason(false);
+document.getElementById("summer").onclick = () => setSeason(true);
+document.getElementById("rise").onclick = () => jumpTo("rise");
+document.getElementById("set").onclick = () => jumpTo("set");
+const q = new URLSearchParams(location.search);
+if (q.has("t")) { t = parseFloat(q.get("t")); playing = false; document.getElementById("play").textContent = "▶ Start"; }
+if (q.get("lato") === "1") summer = true;
+setSeason(summer); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
