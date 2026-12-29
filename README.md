@@ -75,8 +75,10 @@ bez klucza odpowiedzi.
 | `testy.pdf` | Trzy testy do ćwiczeń (po 15 pkt) na krótkich tekstach: popularnonaukowym, opowiadaniu i tekście o wilkach. Bez klucza odpowiedzi. |
 
 Gry (`gra.html` w trzech katalogach niżej) mają wspólne zasady: zadania generują się z reguł i słownika form,
-więc za każdym razem są inne; trzy poziomy z awansem; pytania, które sprawiły kłopot, wracają po 1, 3, 7 i 14 dniach
-(postęp w pamięci przeglądarki). Bez limitu czasu (stoper można włączyć) i bez komunikatów „źle”: po pomyłce jest
+a gra pamięta wykorzystane zdania i nie wraca do nich, dopóki nie wyczerpie puli (wtedy zaczyna od nowa); w kolejnych
+pytaniach nie powtarza tych samych słów. Trzy poziomy z awansem. Po pomyłce to samo zadanie wraca 2–4 pytania później
+(najwyżej 2 razy na rundę), a po 1, 3, 7 i 14 dniach wraca ta umiejętność – zwykle na nowym zdaniu (postęp w pamięci
+przeglądarki). Bez limitu czasu (stoper można włączyć) i bez komunikatów „źle”: po pomyłce jest
 wskazówka i druga próba. Przycisk „Przeczytaj” czyta polecenie na głos (polski głos przeglądarki), w ustawieniach
 większa czcionka, odstępy i kremowe tło.
 
@@ -99,7 +101,7 @@ większa czcionka, odstępy i kremowe tło.
 
 | Plik | Co to jest |
 |---|---|
-| `gra.html` | Gra „Para aspektowa”: dokonany czy niedokonany, wybór pary, bezokolicznik od form przyszłych („zaniosę” → „zanieść”), zdania ze słowami-wskazówkami, pułapki („kupić”, „wziąć”, „przepisywać”). Ponad 90 par czasowników. Podręcznik s. 55–57. |
+| `gra.html` | Gra „Para aspektowa”: dokonany czy niedokonany, wybór pary, bezokolicznik od form przyszłych („zaniosę” → „zanieść”), zdania ze słowami-wskazówkami, pułapki („kupić”, „wziąć”, „przepisywać”). 165 par czasowników. Podręcznik s. 55–57. |
 
 ## Jak dodać nowy materiał
 

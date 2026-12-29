@@ -127,9 +127,19 @@ const SRS_DAYS = [1, 3, 7, 14];
 function today() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 function yesterday() { const d = new Date(Date.now() - DAY); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 
+/* Krótki skrót tekstu (FNV-1a), żeby pamięć wykorzystanych zadań zajmowała mało miejsca */
+function hash(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+const MAX_EXACT = 2;          // ile dokładnych powtórek (to samo zadanie) w jednej rundzie
+const P_EXACT_REVIEW = 0.35;  // szansa, że powtórka po dniach to dokładnie to samo zadanie
+const RECENT_LEX = 15;        // ile ostatnich słów-rdzeni nie wraca w kolejnych pytaniach
+
 function defaultState() {
   return {
-    level: 1, err: {}, seen: [], srs: [], hist: [],
+    level: 1, err: {}, seen: [], used: {}, recentLex: [], srs: [], hist: [],
     streak: { last: '', days: 0 },
     settings: { font: 1, spacing: false, cream: false, len: 8, timer: false },
     session: null,
@@ -137,11 +147,12 @@ function defaultState() {
 }
 
 /* ---------- Kontekst dla generatora gry ---------- */
-function makeCtx(state, level) {
+function makeCtx(state, level, force) {
   return {
-    R: S, T, level,
+    R: S, T, level, force,
     // wybór z wagami, z większą wagą dla typów, w których były błędy
     pick(weights) {
+      if (force && weights[force] != null) return force;
       const w = {};
       for (const [k, v] of Object.entries(weights)) w[k] = v * (1 + 2.5 * (state.err[k] || 0));
       return S.weighted(w);
@@ -150,15 +161,31 @@ function makeCtx(state, level) {
   };
 }
 
-function freshItem(state, level, avoid) {
-  const ctx = makeCtx(state, level);
-  const seen = new Set(state.seen.concat(avoid || []));
-  let it = null;
-  for (let i = 0; i < 40; i++) {
-    it = GAME.generate(ctx);
-    if (it && !seen.has(it.key)) return it;
+/* Nowe zadanie: rdzeń (it.core) jeszcze niewykorzystany w danym typie zadań, bez słów z ostatnich pytań.
+   Gdy pula typu się wyczerpie (dużo trafień w wykorzystane), pamięć tego typu zaczyna się od nowa. */
+function coreOf(it) { return hash(it.core || it.key); }
+function freshItem(state, level, avoid, force) {
+  const ctx = makeCtx(state, level, force);
+  const avoidSet = new Set(avoid || []);
+  const recent = new Set(state.recentLex || []);
+  const hits = {};
+  let fallback = null;
+  for (let i = 0; i < 120; i++) {
+    const it = GAME.generate(ctx);
+    if (!it || (force && it.sub !== force)) continue;
+    const h = coreOf(it);
+    const used = state.used[it.sub] || [];
+    if (used.includes(h) || avoidSet.has(h)) {
+      hits[it.sub] = (hits[it.sub] || 0) + 1;
+      if (hits[it.sub] >= 30) { state.used[it.sub] = []; return it; } // pula wyczerpana: od nowa
+      if (!fallback) fallback = it;
+      continue;
+    }
+    const lexHit = (it.lex || []).some(l => recent.has(l));
+    if (!lexHit || i > 60) return it;
+    if (!fallback) fallback = it;
   }
-  return it;
+  return fallback || GAME.generate(makeCtx(state, level));
 }
 
 /* ---------- Interfejs ---------- */
@@ -250,8 +277,16 @@ function home(msg) {
 function startSession() {
   if (!state.session) {
     const now = Date.now();
-    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => Object.assign({}, x.item, { review: true }));
-    state.session = { queue: due, done: 0, total: state.settings.len, results: [], repeats: 0, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
+    let exact = 0;
+    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => {
+      // część powtórek to dokładnie to samo zadanie, reszta ćwiczy tę samą umiejętność na nowym zdaniu
+      if (exact < MAX_EXACT && S.chance(P_EXACT_REVIEW)) { exact++; return Object.assign({}, x.item, { review: true, reviewOf: x.item.key }); }
+      const fresh = freshItem(state, state.level, [], x.item.sub);
+      return fresh && fresh.sub === x.item.sub
+        ? Object.assign({}, fresh, { review: true, reviewOf: x.item.key })
+        : Object.assign({}, x.item, { review: true, reviewOf: x.item.key });
+    });
+    state.session = { queue: due, later: [], done: 0, total: state.settings.len, results: [], repeats: 0, exact, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
     save();
   }
   startTimer();
@@ -262,20 +297,29 @@ function nextQuestion() {
   const ss = state.session;
   if (ss.done >= ss.total) { finish(); return; }
   if (!ss.current) {
-    let it = ss.queue.length ? ss.queue.shift() : null;
-    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.key));
+    let it = null;
+    const later = ss.later || [];
+    // zaległa powtórka po błędzie: gdy nadszedł jej termin albo zostały już tylko powtórki
+    const li = later.findIndex(x => x.at <= ss.done || ss.total - ss.done <= later.length);
+    if (li >= 0) it = later.splice(li, 1)[0].item;
+    if (!it && ss.queue.length) it = ss.queue.shift();
+    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.core));
     ss.current = it; ss.tries = 0; save();
   }
   question(ss.current);
 }
 
-function rememberSeen(key) {
-  state.seen.push(key);
-  if (state.seen.length > 300) state.seen = state.seen.slice(-300);
+function rememberUsed(item) {
+  const h = coreOf(item);
+  const list = state.used[item.sub] || (state.used[item.sub] = []);
+  if (!list.includes(h)) list.push(h);
+  if (list.length > 6000) state.used[item.sub] = list.slice(-6000);
+  state.recentLex = (state.recentLex || []).concat(item.lex || []).slice(-RECENT_LEX);
 }
 
 function srsUpdate(item, firstTry) {
-  const i = state.srs.findIndex(x => x.item.key === item.key);
+  const srcKey = item.reviewOf || item.key;
+  const i = state.srs.findIndex(x => x.item.key === srcKey);
   if (firstTry) {
     if (i >= 0) {
       const box = state.srs[i].box + 1;
@@ -283,7 +327,7 @@ function srsUpdate(item, firstTry) {
       else { state.srs[i].box = box; state.srs[i].due = Date.now() + SRS_DAYS[box] * DAY; }
     }
   } else {
-    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat;
+    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat; delete clean.reviewOf;
     if (i >= 0) { state.srs[i].box = 0; state.srs[i].due = Date.now() + SRS_DAYS[0] * DAY; }
     else state.srs.push({ item: clean, box: 0, due: Date.now() + SRS_DAYS[0] * DAY });
     if (state.srs.length > 60) state.srs = state.srs.slice(-60);
@@ -295,16 +339,17 @@ function recordResult(item, firstTry) {
   const e = state.err[item.sub] || 0;
   state.err[item.sub] = firstTry ? e * 0.8 : Math.min(1, e * 0.6 + 0.4);
   if (!item.repeat) {
-    ss.results.push({ key: item.key, sub: item.sub, ok: firstTry });
+    ss.results.push({ key: item.key, core: coreOf(item), sub: item.sub, ok: firstTry });
     state.hist.push({ l: state.level, ok: firstTry });
     if (state.hist.length > 30) state.hist = state.hist.slice(-30);
   }
-  rememberSeen(item.key);
+  rememberUsed(item);
   srsUpdate(item, firstTry);
-  // jedna szybka powtórka w tej samej sesji (po 3 pytaniach)
-  if (!firstTry && !item.repeat && ss.repeats < 3) {
-    ss.queue.splice(Math.min(2, ss.queue.length), 0, Object.assign({}, item, { repeat: true }));
-    ss.repeats++; ss.total++;
+  // po błędzie to samo zadanie wraca w tej rundzie, 2–4 pytania później (najwyżej MAX_EXACT razy na rundę)
+  if (!firstTry && !item.repeat && (ss.repeats || 0) < MAX_EXACT) {
+    ss.later = ss.later || [];
+    ss.later.push({ at: ss.done + 3 + S.int(3), item: Object.assign({}, item, { repeat: true }) }); // po 2–4 innych pytaniach
+    ss.repeats = (ss.repeats || 0) + 1; ss.total++;
   }
   ss.done++; ss.current = null;
   save();
@@ -548,7 +593,10 @@ const G2 = (() => {
    ['nauczycielka', 'nauczycielkę', 'f'], ['uczniowie', 'uczniów', 'mo'], ['dzieci', 'dzieci', 'nmo'], ['Ola', 'Olę', 'f'],
    ['Kuba', 'Kubę', 'm'], ['Tomek', 'Tomka', 'm'], ['kucharz', 'kucharza', 'm'], ['mechanik', 'mechanika', 'm'], ['turyści', 'turystów', 'mo'],
    ['koleżanki', 'koleżanki', 'nmo'], ['harcerze', 'harcerzy', 'mo'], ['ciocia', 'ciocię', 'f'], ['wujek', 'wujka', 'm'], ['Hania', 'Hanię', 'f'],
-   ['Bartek', 'Bartka', 'm'], ['dyrektor', 'dyrektora', 'm'], ['robotnicy', 'robotników', 'mo'], ['goście', 'gości', 'mo'], ['malarz', 'malarza', 'm']]
+   ['Bartek', 'Bartka', 'm'], ['dyrektor', 'dyrektora', 'm'], ['robotnicy', 'robotników', 'mo'], ['goście', 'gości', 'mo'], ['malarz', 'malarza', 'm'],
+   ['naukowcy', 'naukowców', 'mo'], ['archeolodzy', 'archeologów', 'mo'], ['krawcowa', 'krawcową', 'f'], ['Julka', 'Julkę', 'f'], ['Staś', 'Stasia', 'm'],
+   ['ogrodnik', 'ogrodnika', 'm'], ['trener', 'trenera', 'm'], ['siostra', 'siostrę', 'f'], ['brat', 'brata', 'm'], ['sąsiedzi', 'sąsiadów', 'mo'],
+   ['fotograf', 'fotografa', 'm'], ['tłumaczka', 'tłumaczkę', 'f'], ['weterynarz', 'weterynarza', 'm'], ['uczennice', 'uczennice', 'nmo'], ['Filip', 'Filipa', 'm']]
     .forEach(([nom, acc, g]) => { AG[nom] = { nom, acc, g }; });
   const GI = { m: 0, f: 1, mo: 2, nmo: 3 };
 
@@ -597,6 +645,46 @@ const G2 = (() => {
       ag: ['uczniowie', 'Ola', 'turyści', 'dziadek'], objs: [['film', 'film', 'm'], ['przedstawienie', 'przedstawienie', 'n'], ['wystawa', 'wystawę', 'f'], ['mecz', 'mecz', 'm']] },
     { inf: 'pomalować', past: ['pomalował', 'pomalowała', 'pomalowali', 'pomalowały'], fut: ['pomaluje', 'pomalują'], part: 'pomalowany', imp: 'pomalowano',
       ag: ['tata', 'wujek', 'harcerze', 'dziadek'], objs: [['płot', 'płot', 'm'], ['ściana', 'ścianę', 'f'], ['drzwi', 'drzwi', 'nmo'], ['ławka', 'ławkę', 'f']] },
+    { inf: 'ugotować', past: ['ugotował', 'ugotowała', 'ugotowali', 'ugotowały'], fut: ['ugotuje', 'ugotują'], part: 'ugotowany', imp: 'ugotowano',
+      ag: ['mama', 'babcia', 'kucharz', 'tata', 'brat'], objs: [['zupa', 'zupę', 'f'], ['obiad', 'obiad', 'm'], ['makaron', 'makaron', 'm'], ['jajka', 'jajka', 'nmo']] },
+    { inf: 'pokroić', past: ['pokroił', 'pokroiła', 'pokroili', 'pokroiły'], fut: ['pokroi', 'pokroją'], part: 'pokrojony', imp: 'pokrojono',
+      ag: ['mama', 'tata', 'babcia', 'kucharz'], objs: [['chleb', 'chleb', 'm'], ['tort', 'tort', 'm'], ['pomidory', 'pomidory', 'nmo'], ['cebula', 'cebulę', 'f']] },
+    { inf: 'podlać', past: ['podlał', 'podlała', 'podlali', 'podlały'], fut: ['podleje', 'podleją'], part: 'podlany', imp: 'podlano',
+      ag: ['babcia', 'Hania', 'dziadek', 'dzieci', 'ogrodnik'], objs: [['kwiaty', 'kwiaty', 'nmo'], ['ogród', 'ogród', 'm'], ['trawnik', 'trawnik', 'm'], ['grządka', 'grządkę', 'f']] },
+    { inf: 'nakarmić', past: ['nakarmił', 'nakarmiła', 'nakarmili', 'nakarmiły'], fut: ['nakarmi', 'nakarmią'], part: 'nakarmiony', imp: 'nakarmiono',
+      ag: ['Ola', 'dziadek', 'dzieci', 'Tomek', 'weterynarz'], objs: [['kot', 'kota', 'm'], ['pies', 'psa', 'm'], ['ptaki', 'ptaki', 'nmo'], ['chomik', 'chomika', 'm']] },
+    { inf: 'ozdobić', past: ['ozdobił', 'ozdobiła', 'ozdobili', 'ozdobiły'], fut: ['ozdobi', 'ozdobią'], part: 'ozdobiony', imp: 'ozdobiono',
+      ag: ['dzieci', 'uczniowie', 'ciocia', 'Hania', 'uczennice'], objs: [['choinka', 'choinkę', 'f'], ['klasa', 'klasę', 'f'], ['sala', 'salę', 'f'], ['tort', 'tort', 'm']] },
+    { inf: 'zamknąć', past: ['zamknął', 'zamknęła', 'zamknęli', 'zamknęły'], fut: ['zamknie', 'zamkną'], part: 'zamknięty', imp: 'zamknięto',
+      ag: ['dyrektor', 'wujek', 'sąsiadka', 'tata'], objs: [['drzwi', 'drzwi', 'nmo'], ['sklep', 'sklep', 'm'], ['brama', 'bramę', 'f'], ['okno', 'okno', 'n']] },
+    { inf: 'otworzyć', past: ['otworzył', 'otworzyła', 'otworzyli', 'otworzyły'], fut: ['otworzy', 'otworzą'], part: 'otwarty', imp: 'otwarto',
+      ag: ['dyrektor', 'mama', 'Kuba', 'sąsiad'], objs: [['okno', 'okno', 'n'], ['drzwi', 'drzwi', 'nmo'], ['sklep', 'sklep', 'm'], ['paczka', 'paczkę', 'f']] },
+    { inf: 'sprzedać', past: ['sprzedał', 'sprzedała', 'sprzedali', 'sprzedały'], fut: ['sprzeda', 'sprzedadzą'], part: 'sprzedany', imp: 'sprzedano',
+      ag: ['sąsiad', 'wujek', 'dziadek', 'ciocia', 'sąsiedzi'], objs: [['samochód', 'samochód', 'm'], ['rower', 'rower', 'm'], ['dom', 'dom', 'm'], ['łódka', 'łódkę', 'f']] },
+    { inf: 'wygrać', past: ['wygrał', 'wygrała', 'wygrali', 'wygrały'], fut: ['wygra', 'wygrają'], part: 'wygrany', imp: 'wygrano',
+      ag: ['uczniowie', 'harcerze', 'koleżanki', 'Bartek', 'Julka'], objs: [['mecz', 'mecz', 'm'], ['konkurs', 'konkurs', 'm'], ['nagroda', 'nagrodę', 'f'], ['turniej', 'turniej', 'm']] },
+    { inf: 'zorganizować', past: ['zorganizował', 'zorganizowała', 'zorganizowali', 'zorganizowały'], fut: ['zorganizuje', 'zorganizują'], part: 'zorganizowany', imp: 'zorganizowano',
+      ag: ['nauczycielka', 'dyrektor', 'uczniowie', 'harcerze', 'trener'], objs: [['wycieczka', 'wycieczkę', 'f'], ['konkurs', 'konkurs', 'm'], ['festyn', 'festyn', 'm'], ['ognisko', 'ognisko', 'n']] },
+    { inf: 'sfotografować', past: ['sfotografował', 'sfotografowała', 'sfotografowali', 'sfotografowały'], fut: ['sfotografuje', 'sfotografują'], part: 'sfotografowany', imp: 'sfotografowano',
+      ag: ['turyści', 'Ola', 'fotograf', 'dziadek'], objs: [['zamek', 'zamek', 'm'], ['most', 'most', 'm'], ['wodospad', 'wodospad', 'm'], ['katedra', 'katedrę', 'f']] },
+    { inf: 'narysować', past: ['narysował', 'narysowała', 'narysowali', 'narysowały'], fut: ['narysuje', 'narysują'], part: 'narysowany', imp: 'narysowano',
+      ag: ['Hania', 'dzieci', 'Kuba', 'koleżanki', 'Staś'], objs: [['smok', 'smoka', 'm'], ['mapa', 'mapę', 'f'], ['plan', 'plan', 'm'], ['domek', 'domek', 'm']] },
+    { inf: 'posadzić', past: ['posadził', 'posadziła', 'posadzili', 'posadziły'], fut: ['posadzi', 'posadzą'], part: 'posadzony', imp: 'posadzono',
+      ag: ['dziadek', 'harcerze', 'uczniowie', 'babcia', 'ogrodnik'], objs: [['drzewo', 'drzewo', 'n'], ['kwiaty', 'kwiaty', 'nmo'], ['krzew', 'krzew', 'm'], ['róże', 'róże', 'nmo']] },
+    { inf: 'wyczyścić', past: ['wyczyścił', 'wyczyściła', 'wyczyścili', 'wyczyściły'], fut: ['wyczyści', 'wyczyszczą'], part: 'wyczyszczony', imp: 'wyczyszczono',
+      ag: ['Tomek', 'mama', 'mechanik', 'tata', 'Filip'], objs: [['buty', 'buty', 'nmo'], ['rower', 'rower', 'm'], ['dywan', 'dywan', 'm'], ['akwarium', 'akwarium', 'n']] },
+    { inf: 'odkryć', past: ['odkrył', 'odkryła', 'odkryli', 'odkryły'], fut: ['odkryje', 'odkryją'], part: 'odkryty', imp: 'odkryto',
+      ag: ['detektyw', 'harcerze', 'naukowcy', 'archeolodzy'], objs: [['tajemnica', 'tajemnicę', 'f'], ['skarb', 'skarb', 'm'], ['jaskinia', 'jaskinię', 'f'], ['ślady', 'ślady', 'nmo']] },
+    { inf: 'uszyć', past: ['uszył', 'uszyła', 'uszyli', 'uszyły'], fut: ['uszyje', 'uszyją'], part: 'uszyty', imp: 'uszyto',
+      ag: ['babcia', 'ciocia', 'krawcowa', 'mama'], objs: [['sukienka', 'sukienkę', 'f'], ['kostium', 'kostium', 'm'], ['zasłony', 'zasłony', 'nmo'], ['poduszka', 'poduszkę', 'f']] },
+    { inf: 'przetłumaczyć', past: ['przetłumaczył', 'przetłumaczyła', 'przetłumaczyli', 'przetłumaczyły'], fut: ['przetłumaczy', 'przetłumaczą'], part: 'przetłumaczony', imp: 'przetłumaczono',
+      ag: ['nauczycielka', 'Ola', 'uczniowie', 'tłumaczka'], objs: [['tekst', 'tekst', 'm'], ['list', 'list', 'm'], ['piosenka', 'piosenkę', 'f'], ['instrukcja', 'instrukcję', 'f']] },
+    { inf: 'zgasić', past: ['zgasił', 'zgasiła', 'zgasili', 'zgasiły'], fut: ['zgasi', 'zgaszą'], part: 'zgaszony', imp: 'zgaszono',
+      ag: ['strażak', 'tata', 'Hania', 'harcerze'], objs: [['pożar', 'pożar', 'm'], ['światło', 'światło', 'n'], ['ognisko', 'ognisko', 'n'], ['świeczki', 'świeczki', 'nmo']] },
+    { inf: 'wybrać', past: ['wybrał', 'wybrała', 'wybrali', 'wybrały'], fut: ['wybierze', 'wybiorą'], part: 'wybrany', partMo: 'wybrani', imp: 'wybrano',
+      ag: ['uczniowie', 'nauczycielka', 'trener', 'koleżanki'], objs: [['kapitan', 'kapitana', 'm'], ['prezent', 'prezent', 'm'], ['książka', 'książkę', 'f'], ['zawodnicy', 'zawodników', 'mo']] },
+    { inf: 'pochwalić', past: ['pochwalił', 'pochwaliła', 'pochwalili', 'pochwaliły'], fut: ['pochwali', 'pochwalą'], part: 'pochwalony', partMo: 'pochwaleni', imp: 'pochwalono',
+      ag: ['nauczycielka', 'trener', 'dyrektor', 'mama'], objs: [['uczniowie', 'uczniów', 'mo'], ['Hania', 'Hanię', 'f'], ['Tomek', 'Tomka', 'm'], ['drużyna', 'drużynę', 'f']] },
   ];
   // niedokonane (czas teraźniejszy): pres [lp, lm], part (ndk)
   const VN = [
@@ -610,6 +698,13 @@ const G2 = (() => {
     { inf: 'wyprowadzać', pres: ['wyprowadza', 'wyprowadzają'], part: 'wyprowadzany', ag: ['Tomek', 'sąsiadka', 'Bartek'], objs: [['pies', 'psa', 'm'], ['psy', 'psy', 'nmo']] },
     { inf: 'oglądać', pres: ['ogląda', 'oglądają'], part: 'oglądany', ag: ['turyści', 'Ola', 'dziadek'], objs: [['film', 'film', 'm'], ['mecz', 'mecz', 'm'], ['obrazy', 'obrazy', 'nmo']] },
     { inf: 'naprawiać', pres: ['naprawia', 'naprawiają'], part: 'naprawiany', ag: ['mechanik', 'tata', 'wujek'], objs: [['rower', 'rower', 'm'], ['samochód', 'samochód', 'm'], ['zegar', 'zegar', 'm']] },
+    { inf: 'podlewać', pres: ['podlewa', 'podlewają'], part: 'podlewany', ag: ['babcia', 'dziadek', 'Hania', 'ogrodnik'], objs: [['kwiaty', 'kwiaty', 'nmo'], ['ogród', 'ogród', 'm'], ['trawnik', 'trawnik', 'm']] },
+    { inf: 'ozdabiać', pres: ['ozdabia', 'ozdabiają'], part: 'ozdabiany', ag: ['dzieci', 'uczniowie', 'ciocia'], objs: [['choinka', 'choinkę', 'f'], ['klasa', 'klasę', 'f'], ['sala', 'salę', 'f']] },
+    { inf: 'pakować', pres: ['pakuje', 'pakują'], part: 'pakowany', ag: ['mama', 'Tomek', 'ciocia'], objs: [['prezenty', 'prezenty', 'nmo'], ['plecak', 'plecak', 'm'], ['walizka', 'walizkę', 'f']] },
+    { inf: 'kroić', pres: ['kroi', 'kroją'], part: 'krojony', ag: ['mama', 'tata', 'kucharz'], objs: [['chleb', 'chleb', 'm'], ['tort', 'tort', 'm'], ['cebula', 'cebulę', 'f']] },
+    { inf: 'gotować', pres: ['gotuje', 'gotują'], part: 'gotowany', ag: ['babcia', 'kucharz', 'tata'], objs: [['zupa', 'zupę', 'f'], ['obiad', 'obiad', 'm'], ['makaron', 'makaron', 'm']] },
+    { inf: 'fotografować', pres: ['fotografuje', 'fotografują'], part: 'fotografowany', ag: ['turyści', 'fotograf', 'Ola'], objs: [['zamek', 'zamek', 'm'], ['most', 'most', 'm'], ['katedra', 'katedrę', 'f']] },
+    { inf: 'tłumaczyć', pres: ['tłumaczy', 'tłumaczą'], part: 'tłumaczony', ag: ['tłumaczka', 'nauczycielka', 'Ola'], objs: [['tekst', 'tekst', 'm'], ['list', 'list', 'm'], ['książka', 'książkę', 'f']] },
   ];
 
   const ZOST = { past: { m: 'został', f: 'została', n: 'zostało', mo: 'zostali', nmo: 'zostały' }, fut: { m: 'zostanie', f: 'zostanie', n: 'zostanie', mo: 'zostaną', nmo: 'zostaną' } };
@@ -628,9 +723,13 @@ const G2 = (() => {
   const ADJ = [['wesoły', 'wesoła', 'weseli', 'wesołe'], ['mądry', 'mądra', 'mądrzy', 'mądre'], ['szczęśliwy', 'szczęśliwa', 'szczęśliwi', 'szczęśliwe'],
     ['zdrowy', 'zdrowa', 'zdrowi', 'zdrowe'], ['zmęczony', 'zmęczona', 'zmęczeni', 'zmęczone'], ['dumny', 'dumna', 'dumni', 'dumne'], ['głodny', 'głodna', 'głodni', 'głodne']];
   const THING_IMIENNE = ['Zamek jest zabytkiem.', 'Ten obraz jest bardzo cenny.', 'Ta książka była ciekawa.', 'Mój rower jest czerwony.', 'Ciasto było pyszne.',
-    'Okna są duże.', 'Ten film był nudny.', 'Nasza klasa jest jasna.', 'Most jest bardzo długi.', 'Zupa była gorąca.', 'Ta gra jest trudna.', 'Pies sąsiada jest groźny.'];
+    'Okna są duże.', 'Ten film był nudny.', 'Nasza klasa jest jasna.', 'Most jest bardzo długi.', 'Zupa była gorąca.', 'Ta gra jest trudna.', 'Pies sąsiada jest groźny.',
+    'Wawel jest zamkiem.', 'To zadanie było łatwe.', 'Nasz ogród jest piękny.', 'Herbata była słodka.', 'Ta piosenka jest wesoła.', 'Plecak był ciężki.',
+    'Las jest cichy.', 'Morze było spokojne.', 'Ten kot jest puszysty.', 'Lekcja była ciekawa.', 'Nasza szkoła jest duża.', 'Rzeka była szeroka.',
+    'Ten obraz jest portretem.', 'Kraków jest miastem.', 'Pizza była pyszna.', 'Woda jest zimna.'];
   const NOUN_ORZ = { m: ['kapitanem drużyny', 'przewodniczącym klasy', 'harcerzem'], f: ['skarbniczką klasy', 'harcerką', 'kapitanką drużyny'], mo: ['harcerzami', 'zwycięzcami'], nmo: ['harcerkami', 'zwyciężczyniami'] };
-  const PLACES = ['w domu', 'w pracy', 'w szkole', 'na boisku', 'w kinie', 'u babci', 'w parku', 'na wycieczce'];
+  const PLACES = ['w domu', 'w pracy', 'w szkole', 'na boisku', 'w kinie', 'u babci', 'w parku', 'na wycieczce',
+    'w ogrodzie', 'na basenie', 'w sklepie', 'w bibliotece', 'na koncercie', 'w teatrze', 'nad morzem', 'w górach'];
   const REFL = [['umył się', 'umyła się', 'umyli się', 'umyły się'], ['ubrał się', 'ubrała się', 'ubrali się', 'ubrały się'], ['uczesał się', 'uczesała się', 'uczesali się', 'uczesały się'],
     ['schował się', 'schowała się', 'schowali się', 'schowały się'], ['ukrył się', 'ukryła się', 'ukryli się', 'ukryły się']];
   const REFL_TAIL = ['przed wyjściem', 'szybko', 'za drzewem', 'przed lekcjami', 'w łazience'];
@@ -649,13 +748,23 @@ const G2 = (() => {
     ['stać', ['stał', 'stała', 'stali', 'stały'], ['przy oknie', 'w kolejce', 'na przystanku']],
     ['śmiać się', ['śmiał się', 'śmiała się', 'śmiali się', 'śmiały się'], ['głośno', 'z żartu', 'na przerwie']],
     ['skakać', ['skakał', 'skakała', 'skakali', 'skakały'], ['przez kałuże', 'na trampolinie', 'z radości']],
+    ['biegać', ['biegał', 'biegała', 'biegali', 'biegały'], ['po parku', 'rano', 'wokół boiska']],
+    ['wracać', ['wracał', 'wracała', 'wracali', 'wracały'], ['do domu', 'późno', 'autobusem']],
+    ['jechać', ['jechał', 'jechała', 'jechali', 'jechały'], ['pociągiem', 'nad morze', 'na wycieczkę']],
+    ['przyjść', ['przyszedł', 'przyszła', 'przyszli', 'przyszły'], ['do szkoły', 'na czas', 'na urodziny']],
+    ['zasnąć', ['zasnął', 'zasnęła', 'zasnęli', 'zasnęły'], ['w autobusie', 'szybko', 'na kanapie']],
+    ['milczeć', ['milczał', 'milczała', 'milczeli', 'milczały'], ['długo', 'na lekcji', 'ze wstydu']],
+    ['chorować', ['chorował', 'chorowała', 'chorowali', 'chorowały'], ['tydzień', 'na grypę', 'w zimie']],
+    ['podróżować', ['podróżował', 'podróżowała', 'podróżowali', 'podróżowały'], ['po Europie', 'samolotem', 'w wakacje']],
   ];
   const ANIM_INTR = [['pies', 'szczekać', 'szczekał', ['głośno', 'na listonosza', 'całą noc']], ['kot', 'miauczeć', 'miauczał', ['pod drzwiami', 'cicho', 'rano']]];
 
   // dopełnienie bliższe z dodatkowym dopełnieniem z przyimkiem
   const ASK = [
-    { past: ['poprosił', 'poprosiła', 'poprosili', 'poprosiły'], objs: ['kolegę', 'nauczycielkę', 'tatę', 'sąsiada', 'babcię', 'wnuczkę', 'brata'], tails: ['o pomoc', 'o radę', 'o zgodę'] },
-    { past: ['zapytał', 'zapytała', 'zapytali', 'zapytały'], objs: ['sprzedawcę', 'policjanta', 'nauczycielkę', 'mamę', 'przechodnia'], tails: ['o drogę', 'o cenę', 'o godzinę'] },
+    { past: ['poprosił', 'poprosiła', 'poprosili', 'poprosiły'], objs: ['kolegę', 'nauczycielkę', 'tatę', 'sąsiada', 'babcię', 'wnuczkę', 'brata', 'trenera', 'siostrę', 'koleżankę'], tails: ['o pomoc', 'o radę', 'o zgodę', 'o długopis', 'o cierpliwość'] },
+    { past: ['zapytał', 'zapytała', 'zapytali', 'zapytały'], objs: ['sprzedawcę', 'policjanta', 'nauczycielkę', 'mamę', 'przechodnia', 'kierowcę', 'lekarza', 'dziadka'], tails: ['o drogę', 'o cenę', 'o godzinę', 'o pozwolenie', 'o zdanie'] },
+    { past: ['przeprosił', 'przeprosiła', 'przeprosili', 'przeprosiły'], objs: ['kolegę', 'siostrę', 'nauczycielkę', 'sąsiadkę', 'mamę', 'babcię'], tails: ['za spóźnienie', 'za hałas', 'za bałagan', 'za kłótnię'] },
+    { past: ['zaprosił', 'zaprosiła', 'zaprosili', 'zaprosiły'], objs: ['koleżankę', 'kolegę', 'babcię', 'kuzyna', 'sąsiadów'], tails: ['na urodziny', 'do kina', 'na obiad', 'na wycieczkę'] },
   ];
 
   /* ---- budowanie zdań ---- */
@@ -683,6 +792,9 @@ const G2 = (() => {
     const t = R.pick(TIME[tense]);
     return R.chance(0.5) ? S([t].concat(words)) : S(words.concat([t]));
   }
+  // rdzeń: czasownik + przedmiot + wykonawca, wspólny dla strony czynnej, biernej i wszystkich poleceń
+  const coreX = x => [x.v.inf, x.o.nom, x.a.nom].join('|');
+  const lexX = x => [x.v.inf, x.o.nom, x.a.nom];
   function tenseFor(R, level) { return level >= 3 && R.chance(0.3) ? 'pres' : R.chance(0.65) ? 'past' : 'fut'; }
 
   /* ---- generatory rodzajów zdań do pytania „czy to strona bierna?” ---- */
@@ -768,13 +880,13 @@ const G2 = (() => {
     if (kind === 'rozpoznaj') {
       const sub = ctx.pick({ S_bierna: 1, S_czynna: 1 });
       const s = sentenceOf(sub, R, level); if (!s) return null;
-      return { key: 'r|' + s.text, sub, kind: 'choice', prompt: 'W jakiej stronie jest czasownik w tym zdaniu?', text: s.text,
+      return { key: 'r|' + s.text, core: s.x ? coreX(s.x) : s.text, lex: s.x ? lexX(s.x) : [], sub, kind: 'choice', prompt: 'W jakiej stronie jest czasownik w tym zdaniu?', text: s.text,
         options: ['strona czynna', 'strona bierna'], answer: s.passive ? 1 : 0, hint: HINT_PASSIVE, explain: explainOf(sub, s) };
     }
     if (kind === 'czyBierna') {
       const sub = ctx.pick(L.traps);
       const s = sentenceOf(sub, R, level); if (!s) return null;
-      return { key: 'b|' + s.text, sub, kind: 'choice', prompt: 'Czy to zdanie jest w stronie biernej?', text: s.text,
+      return { key: 'b|' + s.text, core: s.x ? coreX(s.x) : s.text, lex: s.x ? lexX(s.x) : [], sub, kind: 'choice', prompt: 'Czy to zdanie jest w stronie biernej?', text: s.text,
         options: ['tak, to strona bierna', 'nie, to nie jest strona bierna'], answer: s.passive ? 0 : 1, hint: HINT_PASSIVE, explain: explainOf(sub, s) };
     }
     if (kind === 'czbChoice' || kind === 'czbTiles') {
@@ -784,11 +896,11 @@ const G2 = (() => {
       if (kind === 'czbChoice') {
         const wrong = R.sample(wrongPassives(x), 3);
         const opts = R.shuffle([pasText].concat(wrong));
-        return { key: 'cc|' + actText, sub: 'P_czb', kind: 'choice', prompt: 'Które zdanie to poprawna strona bierna?', text: actText, options: opts, answer: opts.indexOf(pasText), hint: HINT_CZB, explain: expl };
+        return { key: 'cc|' + actText, core: coreX(x), lex: lexX(x), sub: 'P_czb', kind: 'choice', prompt: 'Które zdanie to poprawna strona bierna?', text: actText, options: opts, answer: opts.indexOf(pasText), hint: HINT_CZB, explain: expl };
       }
       const g2 = R.pick(['m', 'f', 'nmo', 'mo'].filter(g => g !== x.o.g));
       const extras = [x.tense === 'pres' ? BYC.pres[g2] : ZOST[x.tense][g2], part(x.v, g2), x.a.nom, x.vf, x.o.acc];
-      return { key: 'ct|' + actText, sub: 'P_czb', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie biernej.', text: actText,
+      return { key: 'ct|' + actText, core: coreX(x), lex: lexX(x), sub: 'P_czb', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie biernej.', text: actText,
         tiles: tilesFor(R, x.pas, extras), answer: x.pas, hint: HINT_CZB, explain: expl };
     }
     if (kind === 'bczChoice' || kind === 'bczTiles') {
@@ -798,11 +910,11 @@ const G2 = (() => {
       if (kind === 'bczChoice') {
         const wrong = R.sample(wrongActives(x), 3);
         const opts = R.shuffle([actText].concat(wrong));
-        return { key: 'bc|' + pasText, sub: 'P_bcz', kind: 'choice', prompt: 'Które zdanie to poprawna strona czynna?', text: pasText, options: opts, answer: opts.indexOf(actText), hint: HINT_BCZ, explain: expl };
+        return { key: 'bc|' + pasText, core: coreX(x), lex: lexX(x), sub: 'P_bcz', kind: 'choice', prompt: 'Które zdanie to poprawna strona czynna?', text: pasText, options: opts, answer: opts.indexOf(actText), hint: HINT_BCZ, explain: expl };
       }
       const otherVf = x.tense === 'pres' ? x.v.pres[PL(x.a.g) ? 0 : 1] : x.tense === 'fut' ? x.v.fut[PL(x.a.g) ? 0 : 1] : x.v.past[(GI[x.a.g] + 1) % 4];
       const extras = [x.a.acc, otherVf, x.o.nom, 'przez', x.p];
-      return { key: 'bt|' + pasText, sub: 'P_bcz', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie czynnej.', text: pasText,
+      return { key: 'bt|' + pasText, core: coreX(x), lex: lexX(x), sub: 'P_bcz', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie czynnej.', text: pasText,
         tiles: tilesFor(R, x.act, extras), answer: x.act, hint: HINT_BCZ, explain: expl };
     }
     if (kind === 'przech') {
@@ -810,35 +922,36 @@ const G2 = (() => {
       if (sub === 'I_przech') {
         const x = active(R, 'past'); if (!x) return null;
         const text = withTime(R, x.act, 'past');
-        return { key: 'i|' + text, sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
+        return { key: 'i|' + text, core: coreX(x), lex: lexX(x), sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
           options: ['tak', 'nie'], answer: 0, hint: 'Sprawdź, czy z tym czasownikiem powiesz „został …ny” albo „jest …ny”.',
           explain: 'Tak: „' + S(x.pas) + '”. Czasownik „' + x.v.inf + '” jest przechodni – ma stronę bierną. (s. 77)' };
       }
       let text, inf;
       if (R.chance(0.2)) { const an = R.pick(ANIM_INTR); inf = an[1]; text = S([an[0], an[2], R.pick(an[3])]); }
       else { const a = R.pick(HUM); const iv = R.pick(INTR); inf = iv[0]; text = S([a.nom, iv[1][GI[a.g]], R.pick(iv[2])]); }
-      return { key: 'n|' + text, sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
+      return { key: 'n|' + text, core: text, lex: [inf], sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
         options: ['tak', 'nie'], answer: 1, hint: 'Sprawdź, czy z tym czasownikiem powiesz „został …ny” albo „jest …ny”. Czy ktoś coś robi z kimś lub z czymś?',
         explain: 'Nie. „' + inf + '” to czasownik nieprzechodni – nie ma strony biernej (nie powiesz „został …”). (s. 77)' };
     }
     if (kind === 'dop') {
-      let tokens, idx, text, expl;
+      let tokens, idx, text, expl, dcore, dlex;
       if (level >= 3 && R.chance(0.45)) {
         const v = R.pick(ASK); const a = R.pick(HUM);
         const obj = R.pick(v.objs.filter(o => o !== a.acc)); const tail = R.pick(v.tails);
         text = S([a.nom, v.past[GI[a.g]], obj, tail]);
         tokens = T.words(text); idx = tokens.findIndex(w => T.bare(w) === obj);
+        dcore = [v.past[0], obj, tail, a.nom].join('|'); dlex = [obj, a.nom];
         expl = '„' + obj + '” odpowiada na pytanie kogo? i w stronie biernej byłoby podmiotem. „' + tail + '” ma przyimek – to inne dopełnienie, nie bliższe. (s. 76)';
       } else {
         let x = null;
         for (let k = 0; k < 20 && !x; k++) { const y = active(R, R.pick(['past', 'fut'])); if (y && !/\s/.test(y.o.acc) && y.o.acc !== y.a.nom.toLowerCase()) x = y; }
         if (!x) return null;
-        text = withTime(R, x.act, x.tense);
+        text = withTime(R, x.act, x.tense); dcore = coreX(x); dlex = lexX(x);
         tokens = T.words(text); idx = tokens.findIndex(w => T.bare(w) === x.o.acc.toLowerCase());
         expl = '„' + x.o.acc + '” odpowiada na pytanie co? kogo? W stronie biernej staje się podmiotem: „' + S(x.pas) + '” (s. 76)';
       }
       if (idx < 0) return null;
-      return { key: 'd|' + text, sub: 'D_dop', kind: 'tap', prompt: 'Kliknij dopełnienie bliższe (kogo? co?).', text: '', tokens, answer: [idx],
+      return { key: 'd|' + text, core: dcore, lex: dlex, sub: 'D_dop', kind: 'tap', prompt: 'Kliknij dopełnienie bliższe (kogo? co?).', text: '', tokens, answer: [idx],
         hint: 'Zadaj pytanie: kogo? co? – bez przyimka. Dopełnienie bliższe w stronie biernej zostałoby podmiotem.', explain: expl };
     }
     return null;
