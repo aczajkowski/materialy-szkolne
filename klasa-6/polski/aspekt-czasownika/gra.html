@@ -127,9 +127,19 @@ const SRS_DAYS = [1, 3, 7, 14];
 function today() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 function yesterday() { const d = new Date(Date.now() - DAY); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 
+/* Krótki skrót tekstu (FNV-1a), żeby pamięć wykorzystanych zadań zajmowała mało miejsca */
+function hash(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+const MAX_EXACT = 2;          // ile dokładnych powtórek (to samo zadanie) w jednej rundzie
+const P_EXACT_REVIEW = 0.35;  // szansa, że powtórka po dniach to dokładnie to samo zadanie
+const RECENT_LEX = 15;        // ile ostatnich słów-rdzeni nie wraca w kolejnych pytaniach
+
 function defaultState() {
   return {
-    level: 1, err: {}, seen: [], srs: [], hist: [],
+    level: 1, err: {}, seen: [], used: {}, recentLex: [], srs: [], hist: [],
     streak: { last: '', days: 0 },
     settings: { font: 1, spacing: false, cream: false, len: 8, timer: false },
     session: null,
@@ -137,11 +147,12 @@ function defaultState() {
 }
 
 /* ---------- Kontekst dla generatora gry ---------- */
-function makeCtx(state, level) {
+function makeCtx(state, level, force) {
   return {
-    R: S, T, level,
+    R: S, T, level, force,
     // wybór z wagami, z większą wagą dla typów, w których były błędy
     pick(weights) {
+      if (force && weights[force] != null) return force;
       const w = {};
       for (const [k, v] of Object.entries(weights)) w[k] = v * (1 + 2.5 * (state.err[k] || 0));
       return S.weighted(w);
@@ -150,15 +161,31 @@ function makeCtx(state, level) {
   };
 }
 
-function freshItem(state, level, avoid) {
-  const ctx = makeCtx(state, level);
-  const seen = new Set(state.seen.concat(avoid || []));
-  let it = null;
-  for (let i = 0; i < 40; i++) {
-    it = GAME.generate(ctx);
-    if (it && !seen.has(it.key)) return it;
+/* Nowe zadanie: rdzeń (it.core) jeszcze niewykorzystany w danym typie zadań, bez słów z ostatnich pytań.
+   Gdy pula typu się wyczerpie (dużo trafień w wykorzystane), pamięć tego typu zaczyna się od nowa. */
+function coreOf(it) { return hash(it.core || it.key); }
+function freshItem(state, level, avoid, force) {
+  const ctx = makeCtx(state, level, force);
+  const avoidSet = new Set(avoid || []);
+  const recent = new Set(state.recentLex || []);
+  const hits = {};
+  let fallback = null;
+  for (let i = 0; i < 120; i++) {
+    const it = GAME.generate(ctx);
+    if (!it || (force && it.sub !== force)) continue;
+    const h = coreOf(it);
+    const used = state.used[it.sub] || [];
+    if (used.includes(h) || avoidSet.has(h)) {
+      hits[it.sub] = (hits[it.sub] || 0) + 1;
+      if (hits[it.sub] >= 30) { state.used[it.sub] = []; return it; } // pula wyczerpana: od nowa
+      if (!fallback) fallback = it;
+      continue;
+    }
+    const lexHit = (it.lex || []).some(l => recent.has(l));
+    if (!lexHit || i > 60) return it;
+    if (!fallback) fallback = it;
   }
-  return it;
+  return fallback || GAME.generate(makeCtx(state, level));
 }
 
 /* ---------- Interfejs ---------- */
@@ -250,8 +277,16 @@ function home(msg) {
 function startSession() {
   if (!state.session) {
     const now = Date.now();
-    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => Object.assign({}, x.item, { review: true }));
-    state.session = { queue: due, done: 0, total: state.settings.len, results: [], repeats: 0, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
+    let exact = 0;
+    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => {
+      // część powtórek to dokładnie to samo zadanie, reszta ćwiczy tę samą umiejętność na nowym zdaniu
+      if (exact < MAX_EXACT && S.chance(P_EXACT_REVIEW)) { exact++; return Object.assign({}, x.item, { review: true, reviewOf: x.item.key }); }
+      const fresh = freshItem(state, state.level, [], x.item.sub);
+      return fresh && fresh.sub === x.item.sub
+        ? Object.assign({}, fresh, { review: true, reviewOf: x.item.key })
+        : Object.assign({}, x.item, { review: true, reviewOf: x.item.key });
+    });
+    state.session = { queue: due, later: [], done: 0, total: state.settings.len, results: [], repeats: 0, exact, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
     save();
   }
   startTimer();
@@ -262,20 +297,29 @@ function nextQuestion() {
   const ss = state.session;
   if (ss.done >= ss.total) { finish(); return; }
   if (!ss.current) {
-    let it = ss.queue.length ? ss.queue.shift() : null;
-    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.key));
+    let it = null;
+    const later = ss.later || [];
+    // zaległa powtórka po błędzie: gdy nadszedł jej termin albo zostały już tylko powtórki
+    const li = later.findIndex(x => x.at <= ss.done || ss.total - ss.done <= later.length);
+    if (li >= 0) it = later.splice(li, 1)[0].item;
+    if (!it && ss.queue.length) it = ss.queue.shift();
+    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.core));
     ss.current = it; ss.tries = 0; save();
   }
   question(ss.current);
 }
 
-function rememberSeen(key) {
-  state.seen.push(key);
-  if (state.seen.length > 300) state.seen = state.seen.slice(-300);
+function rememberUsed(item) {
+  const h = coreOf(item);
+  const list = state.used[item.sub] || (state.used[item.sub] = []);
+  if (!list.includes(h)) list.push(h);
+  if (list.length > 6000) state.used[item.sub] = list.slice(-6000);
+  state.recentLex = (state.recentLex || []).concat(item.lex || []).slice(-RECENT_LEX);
 }
 
 function srsUpdate(item, firstTry) {
-  const i = state.srs.findIndex(x => x.item.key === item.key);
+  const srcKey = item.reviewOf || item.key;
+  const i = state.srs.findIndex(x => x.item.key === srcKey);
   if (firstTry) {
     if (i >= 0) {
       const box = state.srs[i].box + 1;
@@ -283,7 +327,7 @@ function srsUpdate(item, firstTry) {
       else { state.srs[i].box = box; state.srs[i].due = Date.now() + SRS_DAYS[box] * DAY; }
     }
   } else {
-    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat;
+    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat; delete clean.reviewOf;
     if (i >= 0) { state.srs[i].box = 0; state.srs[i].due = Date.now() + SRS_DAYS[0] * DAY; }
     else state.srs.push({ item: clean, box: 0, due: Date.now() + SRS_DAYS[0] * DAY });
     if (state.srs.length > 60) state.srs = state.srs.slice(-60);
@@ -295,16 +339,17 @@ function recordResult(item, firstTry) {
   const e = state.err[item.sub] || 0;
   state.err[item.sub] = firstTry ? e * 0.8 : Math.min(1, e * 0.6 + 0.4);
   if (!item.repeat) {
-    ss.results.push({ key: item.key, sub: item.sub, ok: firstTry });
+    ss.results.push({ key: item.key, core: coreOf(item), sub: item.sub, ok: firstTry });
     state.hist.push({ l: state.level, ok: firstTry });
     if (state.hist.length > 30) state.hist = state.hist.slice(-30);
   }
-  rememberSeen(item.key);
+  rememberUsed(item);
   srsUpdate(item, firstTry);
-  // jedna szybka powtórka w tej samej sesji (po 3 pytaniach)
-  if (!firstTry && !item.repeat && ss.repeats < 3) {
-    ss.queue.splice(Math.min(2, ss.queue.length), 0, Object.assign({}, item, { repeat: true }));
-    ss.repeats++; ss.total++;
+  // po błędzie to samo zadanie wraca w tej rundzie, 2–4 pytania później (najwyżej MAX_EXACT razy na rundę)
+  if (!firstTry && !item.repeat && (ss.repeats || 0) < MAX_EXACT) {
+    ss.later = ss.later || [];
+    ss.later.push({ at: ss.done + 3 + S.int(3), item: Object.assign({}, item, { repeat: true }) }); // po 2–4 innych pytaniach
+    ss.repeats = (ss.repeats || 0) + 1; ss.total++;
   }
   ss.done++; ss.current = null;
   save();
@@ -637,11 +682,83 @@ const G3 = (() => {
     ['rosnąć', 'urosnąć', 'urosnę', 'rosnę', 'rósł', 'urósł', '', ''],
     ['ważyć', 'zważyć', 'zważę', 'ważę', 'ważył', 'zważył', 'jabłka', ''],
     ['prać', 'wyprać', 'wypiorę', 'piorę', 'prał', 'wyprał', 'koszulkę', ''],
+    ['sprzedawać', 'sprzedać', 'sprzedam', 'sprzedaję', 'sprzedawał', 'sprzedał', 'rower', 'p'],
+    ['wieszać', 'powiesić', 'powieszę', 'wieszam', 'wieszał', 'powiesił', 'obraz', ''],
+    ['kroić', 'pokroić', 'pokroję', 'kroję', 'kroił', 'pokroił', 'chleb', 'c'],
+    ['smażyć', 'usmażyć', 'usmażę', 'smażę', 'smażył', 'usmażył', 'naleśniki', 'c'],
+    ['lepić', 'ulepić', 'ulepię', 'lepię', 'lepił', 'ulepił', 'bałwana', 'c'],
+    ['strzelać', 'strzelić', 'strzelę', 'strzelam', 'strzelał', 'strzelił', 'gola', 'b'],
+    ['pukać', 'zapukać', 'zapukam', 'pukam', 'pukał', 'zapukał', 'do drzwi', ''],
+    ['machać', 'machnąć', 'machnę', 'macham', 'machał', 'machnął', 'ręką', 'b'],
+    ['kichać', 'kichnąć', 'kichnę', 'kicham', 'kichał', 'kichnął', 'głośno', 'b'],
+    ['dotykać', 'dotknąć', 'dotknę', 'dotykam', 'dotykał', 'dotknął', 'obrazu', 'p'],
+    ['budzić', 'obudzić', 'obudzę', 'budzę', 'budził', 'obudził', 'brata', ''],
+    ['zamiatać', 'zamieść', 'zamiotę', 'zamiatam', 'zamiatał', 'zamiótł', 'podłogę', 'pc'],
+    ['podlewać', 'podlać', 'podleję', 'podlewam', 'podlewał', 'podlał', 'kwiaty', 'pc'],
+    ['zmywać', 'zmyć', 'zmyję', 'zmywam', 'zmywał', 'zmył', 'naczynia', 'pc'],
+    ['prasować', 'wyprasować', 'wyprasuję', 'prasuję', 'prasował', 'wyprasował', 'koszulę', 'c'],
+    ['karmić', 'nakarmić', 'nakarmię', 'karmię', 'karmił', 'nakarmił', 'kota', ''],
+    ['kąpać', 'wykąpać', 'wykąpię', 'kąpię', 'kąpał', 'wykąpał', 'psa', ''],
+    ['czesać', 'uczesać', 'uczeszę', 'czeszę', 'czesał', 'uczesał', 'lalkę', ''],
+    ['ozdabiać', 'ozdobić', 'ozdobię', 'ozdabiam', 'ozdabiał', 'ozdobił', 'choinkę', 'pc'],
+    ['wycinać', 'wyciąć', 'wytnę', 'wycinam', 'wycinał', 'wyciął', 'gwiazdki', 'pc'],
+    ['sklejać', 'skleić', 'skleję', 'sklejam', 'sklejał', 'skleił', 'model samolotu', 'pc'],
+    ['lądować', 'wylądować', 'wyląduję', 'ląduję', 'lądował', 'wylądował', 'na lotnisku', ''],
+    ['tłumaczyć', 'przetłumaczyć', 'przetłumaczę', 'tłumaczę', 'tłumaczył', 'przetłumaczył', 'tekst', 'c'],
+    ['streszczać', 'streścić', 'streszczę', 'streszczam', 'streszczał', 'streścił', 'lekturę', 'pc'],
+    ['ćwiczyć', 'przećwiczyć', 'przećwiczę', 'ćwiczę', 'ćwiczył', 'przećwiczył', 'zadania', 'c'],
+    ['powtarzać', 'powtórzyć', 'powtórzę', 'powtarzam', 'powtarzał', 'powtórzył', 'wiersz', 'pc'],
+    ['notować', 'zanotować', 'zanotuję', 'notuję', 'notował', 'zanotował', 'temat', ''],
+    ['przypominać', 'przypomnieć', 'przypomnę', 'przypominam', 'przypominał', 'przypomniał', 'o zadaniu', 'p'],
+    ['obiecywać', 'obiecać', 'obiecam', 'obiecuję', 'obiecywał', 'obiecał', 'pomoc', 'p'],
+    ['zdobywać', 'zdobyć', 'zdobędę', 'zdobywam', 'zdobywał', 'zdobył', 'medal', 'p'],
+    ['osiągać', 'osiągnąć', 'osiągnę', 'osiągam', 'osiągał', 'osiągnął', 'cel', 'p'],
+    ['przerywać', 'przerwać', 'przerwę', 'przerywam', 'przerywał', 'przerwał', 'rozmowę', 'p'],
+    ['decydować', 'zdecydować', 'zdecyduję', 'decyduję', 'decydował', 'zdecydował', 'o wycieczce', ''],
+    ['wybaczać', 'wybaczyć', 'wybaczę', 'wybaczam', 'wybaczał', 'wybaczył', 'koledze', 'p'],
+    ['przepraszać', 'przeprosić', 'przeproszę', 'przepraszam', 'przepraszał', 'przeprosił', 'siostrę', 'p'],
+    ['witać', 'przywitać', 'przywitam', 'witam', 'witał', 'przywitał', 'gości', ''],
+    ['żegnać', 'pożegnać', 'pożegnam', 'żegnam', 'żegnał', 'pożegnał', 'babcię', ''],
+    ['całować', 'pocałować', 'pocałuję', 'całuję', 'całował', 'pocałował', 'mamę', ''],
+    ['przytulać', 'przytulić', 'przytulę', 'przytulam', 'przytulał', 'przytulił', 'psa', 'p'],
+    ['mieszać', 'wymieszać', 'wymieszam', 'mieszam', 'mieszał', 'wymieszał', 'ciasto', 'c'],
+    ['drukować', 'wydrukować', 'wydrukuję', 'drukuję', 'drukował', 'wydrukował', 'zdjęcia', 'c'],
+    ['fotografować', 'sfotografować', 'sfotografuję', 'fotografuję', 'fotografował', 'sfotografował', 'zamek', ''],
+    ['nagrywać', 'nagrać', 'nagram', 'nagrywam', 'nagrywał', 'nagrał', 'film', 'pc'],
+    ['kopiować', 'skopiować', 'skopiuję', 'kopiuję', 'kopiował', 'skopiował', 'plik', ''],
+    ['wpisywać', 'wpisać', 'wpiszę', 'wpisuję', 'wpisywał', 'wpisał', 'hasło', 'p'],
+    ['usuwać', 'usunąć', 'usunę', 'usuwam', 'usuwał', 'usunął', 'zdjęcie', 'p'],
+    ['włączać', 'włączyć', 'włączę', 'włączam', 'włączał', 'włączył', 'światło', 'p'],
+    ['wyłączać', 'wyłączyć', 'wyłączę', 'wyłączam', 'wyłączał', 'wyłączył', 'telewizor', 'p'],
+    ['gasić', 'zgasić', 'zgaszę', 'gaszę', 'gasił', 'zgasił', 'świeczkę', ''],
+    ['zapalać', 'zapalić', 'zapalę', 'zapalam', 'zapalał', 'zapalił', 'lampę', 'p'],
+    ['ratować', 'uratować', 'uratuję', 'ratuję', 'ratował', 'uratował', 'kotka', ''],
+    ['bronić', 'obronić', 'obronię', 'bronię', 'bronił', 'obronił', 'bramki', ''],
+    ['łowić', 'złowić', 'złowię', 'łowię', 'łowił', 'złowił', 'rybę', ''],
+    ['marznąć', 'zmarznąć', 'zmarznę', 'marznę', 'marzł', 'zmarzł', 'na przystanku', ''],
+    ['męczyć się', 'zmęczyć się', 'zmęczę się', 'męczę się', 'męczył się', 'zmęczył się', 'na treningu', ''],
+    ['cieszyć się', 'ucieszyć się', 'ucieszę się', 'cieszę się', 'cieszył się', 'ucieszył się', 'z prezentu', ''],
+    ['dziwić się', 'zdziwić się', 'zdziwię się', 'dziwię się', 'dziwił się', 'zdziwił się', 'bardzo', ''],
+    ['martwić się', 'zmartwić się', 'zmartwię się', 'martwię się', 'martwił się', 'zmartwił się', 'o psa', ''],
+    ['spóźniać się', 'spóźnić się', 'spóźnię się', 'spóźniam się', 'spóźniał się', 'spóźnił się', 'na lekcję', 'p'],
+    ['umawiać się', 'umówić się', 'umówię się', 'umawiam się', 'umawiał się', 'umówił się', 'z kolegą', 'p'],
+    ['przebierać się', 'przebrać się', 'przebiorę się', 'przebieram się', 'przebierał się', 'przebrał się', 'za pirata', 'p'],
+    ['chwalić', 'pochwalić', 'pochwalę', 'chwalę', 'chwalił', 'pochwalił', 'ucznia', ''],
+    ['przyznawać się', 'przyznać się', 'przyznam się', 'przyznaję się', 'przyznawał się', 'przyznał się', 'do błędu', 'p'],
+    ['dzielić', 'podzielić', 'podzielę', 'dzielę', 'dzielił', 'podzielił', 'tort', 'c'],
+    ['mierzyć', 'zmierzyć', 'zmierzę', 'mierzę', 'mierzył', 'zmierzył', 'pokój', ''],
+    ['parzyć', 'zaparzyć', 'zaparzę', 'parzę', 'parzył', 'zaparzył', 'herbatę', 'c'],
+    ['zasypiać', 'zasnąć', 'zasnę', 'zasypiam', 'zasypiał', 'zasnął', 'w autobusie', 'p'],
+    ['stawać', 'stanąć', 'stanę', 'staję', 'stawał', 'stanął', 'w kolejce', 'b'],
+    ['chwytać', 'chwycić', 'chwycę', 'chwytam', 'chwytał', 'chwycił', 'piłkę', 'b'],
+    ['puszczać', 'puścić', 'puszczę', 'puszczam', 'puszczał', 'puścił', 'latawiec', 'b'],
+    ['ruszać', 'ruszyć', 'ruszę', 'ruszam', 'ruszał', 'ruszył', 'w drogę', 'b'],
+    ['pchać', 'pchnąć', 'pchnę', 'pcham', 'pchał', 'pchnął', 'drzwi', 'b'],
   ];
   // pojedyncze czasowniki do rozpoznawania (bez pary w banku)
   const SOLO = [['nieść', 'ndk', 'niosę'], ['iść', 'ndk', 'idę'], ['jechać', 'ndk', 'jadę'], ['biec', 'ndk', 'biegnę'], ['lecieć', 'ndk', 'lecę'], ['spać', 'ndk', 'śpię'],
     ['siedzieć', 'ndk', 'siedzę'], ['leżeć', 'ndk', 'leżę'], ['wiedzieć', 'ndk', 'wiem'], ['umieć', 'ndk', 'umiem'],
-    ['siąść', 'dk', 'siądę'], ['pójść', 'dk', 'pójdę'], ['stanąć', 'dk', 'stanę'], ['paść', 'dk', 'padnę']];
+    ['siąść', 'dk', 'siądę'], ['pójść', 'dk', 'pójdę'], ['paść', 'dk', 'padnę']];
 
   const MEN = ['Tomek', 'Kuba', 'Bartek', 'tata', 'dziadek', 'mój brat', 'Antek', 'wujek'];
   const MARK_NDK = ['codziennie', 'często', 'zawsze', 'co tydzień', 'zwykle', 'co rano'];
@@ -660,7 +777,7 @@ const G3 = (() => {
     const useSolo = level >= 2 && R.chance(0.12);
     if (useSolo) {
       const [w, asp, f] = R.pick(SOLO);
-      return { word: w, asp, sub: asp === 'dk' ? 'A_bare' : 'A_solo', why: asp === 'ndk' ? '„Teraz ' + f + '” – pasuje, czynność trwa, więc „' + w + '” jest niedokonany.' : '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „' + w + '” jest dokonany, choć nie ma typowego przedrostka.' };
+      return { word: w, lex: w, asp, sub: asp === 'dk' ? 'A_bare' : 'A_solo', why: asp === 'ndk' ? '„Teraz ' + f + '” – pasuje, czynność trwa, więc „' + w + '” jest niedokonany.' : '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „' + w + '” jest dokonany, choć nie ma typowego przedrostka.' };
     }
     let pool = P;
     const want = ctx.pick(level === 1 ? { A_prosty: 3, A_bare: 1 } : level === 2 ? { A_prosty: 2, A_bare: 1.5, A_prefndk: 1.5, A_formy: 2 } : { A_prosty: 1, A_bare: 2, A_prefndk: 2, A_formy: 2.5 });
@@ -673,14 +790,14 @@ const G3 = (() => {
       const forms = [['teraz ' + r[3], 'ndk', 'czas teraźniejszy – czynność trwa'], ['jutro ' + r[2], 'dk', 'czas przyszły prosty – czynność się zakończy'],
         ['jutro będę ' + r[0], 'ndk', '„będę + czasownik” to czas przyszły złożony – zawsze niedokonany'], ['wczoraj ' + r[4], 'ndk', 'czynność trwała, nie wiemy, czy się skończyła'],
         ['wczoraj ' + r[5], 'dk', 'czynność się zakończyła']][v];
-      return { word: forms[0], asp: forms[1], sub: 'A_formy', why: '„' + forms[0] + '” – ' + forms[2] + '. Bezokolicznik: „' + (forms[1] === 'ndk' ? r[0] : r[1]) + '”.' };
+      return { word: forms[0], lex: r[0], asp: forms[1], sub: 'A_formy', why: '„' + forms[0] + '” – ' + forms[2] + '. Bezokolicznik: „' + (forms[1] === 'ndk' ? r[0] : r[1]) + '”.' };
     }
     const asp = want === 'A_prefndk' ? 'ndk' : want === 'A_bare' ? 'dk' : R.pick(['ndk', 'dk']);
     const word = asp === 'ndk' ? r[0] : r[1];
     let why = teraz(r, asp);
     if (want === 'A_bare') why += ' Uwaga: nie ma przedrostka, a jest dokonany.';
     if (want === 'A_prefndk') why += ' Uwaga: ma przedrostek, a jest niedokonany – przedrostek nie zawsze oznacza dokonany.';
-    return { word, asp, sub: want, why };
+    return { word, lex: r[0], asp, sub: want, why };
   }
 
   function similar(word, aspIdx, R, n) {
@@ -705,7 +822,7 @@ const G3 = (() => {
 
     if (kind === 'classify') {
       const q = formQuestion(ctx);
-      return { key: 'a|' + q.word, sub: q.sub, kind: 'choice', prompt: 'Jaki aspekt ma ten czasownik?', text: q.word,
+      return { key: 'a|' + q.word, core: q.word, lex: [q.lex], sub: q.sub, kind: 'choice', prompt: 'Jaki aspekt ma ten czasownik?', text: q.word,
         options: ['niedokonany', 'dokonany'], answer: q.asp === 'ndk' ? 0 : 1, hint: HINT_CLASS, explain: q.why + ' (s. 55)' };
     }
     if (kind === 'pair') {
@@ -717,7 +834,7 @@ const G3 = (() => {
       // dystraktory: tego samego aspektu co odpowiedź, podobne w brzmieniu (np. przepisać / zapisać do „pisać”)
       const wrong = similar(ans, fromNdk ? 1 : 0, R, 3).filter(w => w !== ans);
       const opts = R.shuffle([ans].concat(wrong.slice(0, 3)));
-      return { key: 'p|' + given, sub, kind: 'choice', prompt: fromNdk ? 'Wybierz czasownik DOKONANY, który tworzy parę z „' + given + '”.' : 'Wybierz czasownik NIEDOKONANY, który tworzy parę z „' + given + '”.',
+      return { key: 'p|' + given, core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: fromNdk ? 'Wybierz czasownik DOKONANY, który tworzy parę z „' + given + '”.' : 'Wybierz czasownik NIEDOKONANY, który tworzy parę z „' + given + '”.',
         text: '', options: opts, answer: opts.indexOf(ans),
         hint: 'Para aspektowa to ta sama czynność, różni się tylko aspektem. Sprawdź znaczenie: „' + given + '” i …? Inny przedrostek często zmienia znaczenie (np. pisać → przepisać to nie para).',
         explain: 'Para: „' + r[0] + '” (niedokonany) – „' + r[1] + '” (dokonany). Pozostałe słowa znaczą coś innego. (s. 55–57)' };
@@ -727,13 +844,13 @@ const G3 = (() => {
       const sub = ctx.pick({ F_dk: 1.2, F_ndk: 1 });
       if (sub === 'F_dk') {
         const opts = R.shuffle([r[1], r[0]].concat(similar(r[1], 1, R, 2).filter(w => w !== r[1])).slice(0, 4));
-        return { key: 'f|' + r[2], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + r[2] + '”?', text: '', options: opts, answer: opts.indexOf(r[1]),
+        return { key: 'f|' + r[2], core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + r[2] + '”?', text: '', options: opts, answer: opts.indexOf(r[1]),
           hint: '„' + r[2] + '” to czas przyszły prosty – taki mają tylko czasowniki dokonane. Szukaj dokonanego.',
           explain: '„' + r[2] + '” → „' + r[1] + '” (dokonany). Od „' + r[0] + '” powiemy „będę ' + r[0] + '”. (s. 55)' };
       }
       const f = 'będę ' + r[0];
       const opts = R.shuffle([r[0], r[1]].concat(similar(r[0], 0, R, 2).filter(w => w !== r[0])).slice(0, 4));
-      return { key: 'g|' + f, sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + f + '”?', text: '', options: opts, answer: opts.indexOf(r[0]),
+      return { key: 'g|' + f, core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + f + '”?', text: '', options: opts, answer: opts.indexOf(r[0]),
         hint: '„Będę + czasownik” to czas przyszły złożony – tylko czasowniki niedokonane.',
         explain: '„' + f + '” → „' + r[0] + '” (niedokonany). Od „' + r[1] + '” powiemy „' + r[2] + '”. (s. 55)' };
     }
@@ -758,7 +875,7 @@ const G3 = (() => {
         opts = R.shuffle([r[2], 'będę ' + r[0]]); ans = done ? r[2] : 'będę ' + r[0];
         why = done ? '„Do końca” – czynność się zakończy → dokonany „' + r[2] + '”.' : '„Przez cały dzień” – czynność będzie trwała → niedokonany „będę ' + r[0] + '”.';
       }
-      return { key: 's|' + text + ans, sub, kind: 'choice', prompt: 'Wybierz czasownik, który pasuje do zdania.', text, options: opts, answer: opts.indexOf(ans),
+      return { key: 's|' + text + ans, core: r[0] + '|' + text.split(' ')[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Wybierz czasownik, który pasuje do zdania.', text, options: opts, answer: opts.indexOf(ans),
         hint: 'Szukaj słów-wskazówek: codziennie, często, długo, przez godzinę, teraz → niedokonany; w końcu, wreszcie, nagle, do końca → dokonany.', explain: why + ' (s. 55–56)' };
     }
     if (kind === 'odd') {
@@ -769,7 +886,7 @@ const G3 = (() => {
       const odd = wantDk ? oddRow[1] : oddRow[0];
       const others = R.sample(P.filter(r => r !== oddRow && (wantDk ? isP(r) || R.chance(0.4) : isB(r) || R.chance(0.4))), 3).map(r => wantDk ? r[0] : r[1]);
       const opts = R.shuffle([odd].concat(others));
-      return { key: 'o|' + opts.join('|'), sub, kind: 'choice', prompt: wantDk ? 'Wyłap pułapkę: który czasownik jest DOKONANY?' : 'Wyłap pułapkę: który czasownik jest NIEDOKONANY?',
+      return { key: 'o|' + opts.join('|'), core: [...opts].sort().join('|'), lex: [odd], sub, kind: 'choice', prompt: wantDk ? 'Wyłap pułapkę: który czasownik jest DOKONANY?' : 'Wyłap pułapkę: który czasownik jest NIEDOKONANY?',
         text: '', options: opts, answer: opts.indexOf(odd), hint: HINT_CLASS,
         explain: '„' + odd + '” jest ' + (wantDk ? 'dokonany' : 'niedokonany') + '. ' + teraz(oddRow, wantDk ? 'dk' : 'ndk') + ' Pozostałe są ' + (wantDk ? 'niedokonane (nawet jeśli mają przedrostek).' : 'dokonane (nawet jeśli nie mają przedrostka).') };
     }
