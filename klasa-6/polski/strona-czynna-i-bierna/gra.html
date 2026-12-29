@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detektyw stron</title>
+<style>
+* { box-sizing: border-box; }
+html { font-size: 18px; }
+body { margin: 0; background: #fff; color: #111; font-family: Verdana, Arial, Helvetica, sans-serif; line-height: 1.6; }
+body.cream { background: #fbf6e9; }
+body.spacing { letter-spacing: 0.05em; word-spacing: 0.15em; line-height: 1.9; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 760px; margin: 0 auto; padding: 10px 16px; border-bottom: 2px solid #1f4e8c; }
+header .brand { font-weight: 700; font-size: 1rem; }
+#clock { font-weight: 700; }
+main { max-width: 760px; margin: 0 auto; padding: 12px 14px 48px; }
+.card { padding: 8px 2px; }
+h1 { font-size: 1.5rem; margin: 0.3em 0; }
+h2 { font-size: 1.3rem; margin: 0.3em 0; }
+p { margin: 0.5em 0; }
+.facts { padding-left: 1.2em; }
+.note { border: 2px solid #1b6e2f; border-radius: 8px; padding: 8px 12px; }
+.tag { display: inline-block; border: 2px solid #555; border-radius: 6px; padding: 0 8px; font-size: 0.85rem; }
+.toprow { display: flex; align-items: center; gap: 10px; }
+.progress { flex: 1; }
+.progress span { font-weight: 700; }
+.bar { height: 12px; border: 2px solid #1f4e8c; border-radius: 6px; margin-top: 4px; }
+.fill { height: 100%; background: #1f4e8c; }
+.prompt { font-weight: 700; font-size: 1.1rem; margin-top: 0.8em; }
+.sentence { font-size: 1.25rem; border-left: 6px solid #1f4e8c; padding: 6px 12px; margin: 0.6em 0 0.8em; }
+button { font: inherit; color: #111; cursor: pointer; }
+button.big { display: block; width: 100%; min-height: 56px; margin: 10px 0; padding: 10px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.05rem; font-weight: 700; }
+button.primary { background: #1f4e8c; color: #fff; }
+button.small { min-height: 44px; padding: 6px 12px; border: 2px solid #1f4e8c; border-radius: 8px; background: #fff; font-size: 0.9rem; }
+button.speak { margin: 4px 0 8px; }
+.answers { margin-top: 6px; }
+button.opt { display: block; width: 100%; text-align: left; min-height: 56px; margin: 8px 0; padding: 10px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.05rem; }
+.num { display: inline-block; min-width: 1.6em; font-weight: 700; color: #1f4e8c; }
+.words { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+button.word, button.tile { min-height: 52px; padding: 8px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.1rem; }
+button.word.sel { border-width: 4px; font-weight: 700; }
+.line { min-height: 64px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border: 2px dashed #1f4e8c; border-radius: 10px; margin: 8px 0; }
+.pool { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.small-note { font-size: 0.9rem; }
+.tried { border-style: dashed !important; color: #555 !important; }
+.correct { border: 4px solid #1b6e2f !important; font-weight: 700; }
+.solution { font-weight: 700; }
+.feedback p { margin: 0.4em 0; }
+.hint, .good, .reveal { border: 2px solid #1f4e8c; border-radius: 8px; padding: 8px 12px; }
+.good, .reveal { border-color: #1b6e2f; }
+.hidden { display: none !important; }
+fieldset { border: 2px solid #ccc; border-radius: 8px; margin: 10px 0; }
+.opt-row { display: block; padding: 8px 0; min-height: 44px; }
+input[type=radio], input[type=checkbox] { width: 22px; height: 22px; vertical-align: middle; }
+details.help { margin: 14px 0; }
+details.help summary { cursor: pointer; font-weight: 700; min-height: 44px; }
+button:focus-visible, summary:focus-visible { outline: 3px solid #b35c00; outline-offset: 2px; }
+@media (max-width: 480px) { html { font-size: 17px; } .sentence { font-size: 1.15rem; } }
+
+</style>
+</head>
+<body>
+<header><span class="brand">Polski kl. 6 · Detektyw stron</span><span id="clock" class="hidden"></span></header>
+<main id="main"><p>Ładowanie…</p><noscript>Ta gra potrzebuje włączonego JavaScriptu.</noscript></main>
+<script>
+'use strict';
+/* Wspólny silnik gier (polski kl. 6). Działa offline, bez bibliotek.
+   Gra definiuje obiekt GAME (w osobnym skrypcie) z polami:
+   id, title, intro, levelNames{1,2,3}, subLabels{sub:opis}, generate(ctx) -> item.
+   item: { key, sub, kind:'choice'|'tap'|'tiles', prompt, text?, options?, answer?,
+           tokens?, multi?, tiles?, hint, explain } */
+
+const S = (() => {
+  function seed32() {
+    const a = new Uint32Array(1);
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(a);
+    else a[0] = (Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0;
+    return a[0];
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const R = { rnd: mulberry32(seed32()) };
+  R.int = n => Math.floor(R.rnd() * n);
+  R.pick = arr => arr[R.int(arr.length)];
+  R.chance = p => R.rnd() < p;
+  R.shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = R.int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  R.sample = (arr, n) => R.shuffle(arr).slice(0, n);
+  R.weighted = obj => {
+    const e = Object.entries(obj).filter(([, w]) => w > 0);
+    const s = e.reduce((t, [, w]) => t + w, 0);
+    let x = R.rnd() * s;
+    for (const [k, w] of e) { x -= w; if (x < 0) return k; }
+    return e[e.length - 1][0];
+  };
+  return R;
+})();
+
+const T = {
+  cap: s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s,
+  low: s => s ? s.charAt(0).toLowerCase() + s.slice(1) : s,
+  sentence: parts => T.cap(parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()) ,
+  words: s => s.split(/\s+/).filter(Boolean),
+  bare: w => w.replace(/[.,!?;:„”"«»()]/g, '').toLowerCase(),
+};
+
+/* ---------- Pamięć (localStorage, bez błędów, gdy niedostępna) ---------- */
+const Store = (() => {
+  let ok = false;
+  try { const k = '__t'; localStorage.setItem(k, '1'); localStorage.removeItem(k); ok = true; } catch (e) { ok = false; }
+  const mem = {};
+  return {
+    get(k, d) { try { const v = ok ? localStorage.getItem(k) : mem[k]; return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { const s = JSON.stringify(v); if (ok) { try { localStorage.setItem(k, s); } catch (e) { mem[k] = s; } } else mem[k] = s; },
+    del(k) { if (ok) localStorage.removeItem(k); delete mem[k]; },
+  };
+})();
+
+const DAY = 86400000;
+const SRS_DAYS = [1, 3, 7, 14];
+
+function today() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function yesterday() { const d = new Date(Date.now() - DAY); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
+function defaultState() {
+  return {
+    level: 1, err: {}, seen: [], srs: [], hist: [],
+    streak: { last: '', days: 0 },
+    settings: { font: 1, spacing: false, cream: false, len: 8, timer: false },
+    session: null,
+  };
+}
+
+/* ---------- Kontekst dla generatora gry ---------- */
+function makeCtx(state, level) {
+  return {
+    R: S, T, level,
+    // wybór z wagami, z większą wagą dla typów, w których były błędy
+    pick(weights) {
+      const w = {};
+      for (const [k, v] of Object.entries(weights)) w[k] = v * (1 + 2.5 * (state.err[k] || 0));
+      return S.weighted(w);
+    },
+    errOf: k => state.err[k] || 0,
+  };
+}
+
+function freshItem(state, level, avoid) {
+  const ctx = makeCtx(state, level);
+  const seen = new Set(state.seen.concat(avoid || []));
+  let it = null;
+  for (let i = 0; i < 40; i++) {
+    it = GAME.generate(ctx);
+    if (it && !seen.has(it.key)) return it;
+  }
+  return it;
+}
+
+/* ---------- Interfejs ---------- */
+const UI = {};
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+}
+
+let state = null;
+const KEY = () => 'mspl6_' + GAME.id;
+function save() { Store.set(KEY(), state); }
+
+/* Czytanie na głos (Web Speech API, wbudowane w przeglądarkę) */
+const Speech = {
+  voice: null, ready: false,
+  init(cb) {
+    if (!('speechSynthesis' in window)) { cb(false); return; }
+    const find = () => {
+      const vs = window.speechSynthesis.getVoices() || [];
+      this.voice = vs.find(v => (v.lang || '').toLowerCase().startsWith('pl')) || null;
+      this.ready = !!this.voice;
+      cb(this.ready);
+    };
+    find();
+    window.speechSynthesis.addEventListener('voiceschanged', find);
+  },
+  say(text) {
+    if (!this.ready) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pl-PL'; u.voice = this.voice; u.rate = 0.9;
+    window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+  },
+};
+
+function applySettings() {
+  const s = state.settings;
+  const root = document.documentElement;
+  root.style.fontSize = [18, 21, 24][s.font] + 'px';
+  document.body.classList.toggle('spacing', !!s.spacing);
+  document.body.classList.toggle('cream', !!s.cream);
+}
+
+function show(node) {
+  const main = document.getElementById('main');
+  main.replaceChildren(node);
+  window.scrollTo(0, 0);
+  const f = node.querySelector('[data-focus]');
+  if (f) f.focus();
+}
+
+function levelLabel(l) { return 'Poziom ' + l + ': ' + GAME.levelNames[l]; }
+
+function dueCount() { const now = Date.now(); return state.srs.filter(x => x.due <= now).length; }
+
+/* ---------- Ekran startowy ---------- */
+function home(msg) {
+  stopTimer();
+  const box = el('section', { class: 'card' },
+    el('h1', { text: GAME.title }),
+    el('p', { text: GAME.intro }),
+    msg ? el('p', { class: 'note', role: 'status', text: msg }) : null,
+    el('p', null, el('strong', { text: levelLabel(state.level) })),
+    el('ul', { class: 'facts' },
+      el('li', { text: 'Dni z rzędu: ' + (state.streak.days || 0) }),
+      el('li', { text: 'Do powtórki dzisiaj: ' + dueCount() }),
+      el('li', { text: 'Bez limitu czasu. Po pomyłce dostajesz wskazówkę i próbujesz jeszcze raz.' })),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => startSession(), text: state.session ? 'Wróć do treningu' : 'Zacznij trening' }),
+    el('button', { class: 'big', onclick: settings, text: 'Ustawienia' }),
+    el('details', { class: 'help' }, el('summary', { text: 'Jak grać?' }),
+      el('ol', null,
+        el('li', { text: 'Przeczytaj polecenie. Możesz kliknąć „Przeczytaj”, żeby je usłyszeć.' }),
+        el('li', { text: 'Wybierz odpowiedź. Jeśli się pomylisz, zobaczysz wskazówkę i spróbujesz jeszcze raz.' }),
+        el('li', { text: 'Zadania losują się za każdym razem inaczej. Pytania, które sprawiły kłopot, wrócą za kilka dni.' }),
+        el('li', { text: 'Możesz zrobić przerwę w każdej chwili – postęp się zapisze.' }))));
+  show(box);
+}
+
+/* ---------- Sesja ---------- */
+function startSession() {
+  if (!state.session) {
+    const now = Date.now();
+    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => Object.assign({}, x.item, { review: true }));
+    state.session = { queue: due, done: 0, total: state.settings.len, results: [], repeats: 0, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
+    save();
+  }
+  startTimer();
+  nextQuestion();
+}
+
+function nextQuestion() {
+  const ss = state.session;
+  if (ss.done >= ss.total) { finish(); return; }
+  if (!ss.current) {
+    let it = ss.queue.length ? ss.queue.shift() : null;
+    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.key));
+    ss.current = it; ss.tries = 0; save();
+  }
+  question(ss.current);
+}
+
+function rememberSeen(key) {
+  state.seen.push(key);
+  if (state.seen.length > 300) state.seen = state.seen.slice(-300);
+}
+
+function srsUpdate(item, firstTry) {
+  const i = state.srs.findIndex(x => x.item.key === item.key);
+  if (firstTry) {
+    if (i >= 0) {
+      const box = state.srs[i].box + 1;
+      if (box >= SRS_DAYS.length) state.srs.splice(i, 1);
+      else { state.srs[i].box = box; state.srs[i].due = Date.now() + SRS_DAYS[box] * DAY; }
+    }
+  } else {
+    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat;
+    if (i >= 0) { state.srs[i].box = 0; state.srs[i].due = Date.now() + SRS_DAYS[0] * DAY; }
+    else state.srs.push({ item: clean, box: 0, due: Date.now() + SRS_DAYS[0] * DAY });
+    if (state.srs.length > 60) state.srs = state.srs.slice(-60);
+  }
+}
+
+function recordResult(item, firstTry) {
+  const ss = state.session;
+  const e = state.err[item.sub] || 0;
+  state.err[item.sub] = firstTry ? e * 0.8 : Math.min(1, e * 0.6 + 0.4);
+  if (!item.repeat) {
+    ss.results.push({ key: item.key, sub: item.sub, ok: firstTry });
+    state.hist.push({ l: state.level, ok: firstTry });
+    if (state.hist.length > 30) state.hist = state.hist.slice(-30);
+  }
+  rememberSeen(item.key);
+  srsUpdate(item, firstTry);
+  // jedna szybka powtórka w tej samej sesji (po 3 pytaniach)
+  if (!firstTry && !item.repeat && ss.repeats < 3) {
+    ss.queue.splice(Math.min(2, ss.queue.length), 0, Object.assign({}, item, { repeat: true }));
+    ss.repeats++; ss.total++;
+  }
+  ss.done++; ss.current = null;
+  save();
+}
+
+function progress() {
+  const ss = state.session;
+  const n = Math.min(ss.done + 1, ss.total);
+  return el('div', { class: 'progress' },
+    el('span', { text: 'Pytanie ' + n + ' z ' + ss.total }),
+    el('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': ss.total, 'aria-valuenow': ss.done },
+      el('div', { class: 'fill', style: 'width:' + Math.round(100 * ss.done / ss.total) + '%' })));
+}
+
+function speakText(item) {
+  return [item.prompt, item.text || '', item.options && item.kind === 'choice' ? 'Odpowiedzi: ' + item.options.join('; ') : ''].join('. ');
+}
+
+function question(item) {
+  const fb = el('div', { class: 'feedback', role: 'status', 'aria-live': 'polite' });
+  const next = el('button', { class: 'big primary hidden', onclick: () => nextQuestion(), text: 'Dalej' });
+  const area = el('div', { class: 'answers' });
+  const top = el('div', { class: 'toprow' }, progress(),
+    el('button', { class: 'small', onclick: pause, text: 'Pauza' }));
+  const speakBtn = Speech.ready ? el('button', { class: 'small speak', onclick: () => Speech.say(speakText(item)), text: '🔊 Przeczytaj' }) : null;
+  const card = el('section', { class: 'card' }, top,
+    item.review ? el('p', { class: 'tag', text: 'Powtórka' }) : (item.repeat ? el('p', { class: 'tag', text: 'Jeszcze raz' }) : null),
+    el('p', { class: 'prompt', text: item.prompt }),
+    item.text ? el('p', { class: 'sentence', text: item.text }) : null,
+    speakBtn, area, fb, next);
+
+  let locked = false;
+  function done(firstTry) {
+    locked = true;
+    recordResult(item, firstTry);
+    next.classList.remove('hidden');
+    next.setAttribute('data-focus', '');
+    next.focus();
+  }
+  function wrong(onReveal) {
+    const ss = state.session;
+    ss.tries++; save();
+    if (ss.tries === 1) {
+      fb.replaceChildren(el('p', { class: 'hint' }, el('strong', { text: 'Podpowiedź: ' }), item.hint), el('p', { text: 'Spróbuj jeszcze raz.' }));
+    } else {
+      onReveal();
+      fb.replaceChildren(el('p', { class: 'reveal' }, el('strong', { text: 'Poprawna odpowiedź jest zaznaczona znakiem ✓. ' }), item.explain));
+      done(false);
+    }
+  }
+  function right() {
+    fb.replaceChildren(el('p', { class: 'good' }, el('strong', { text: '✓ Dobrze! ' }), item.explain));
+    done(state.session.tries === 0);
+  }
+
+  if (item.kind === 'choice') {
+    const btns = item.options.map((o, i) => el('button', {
+      class: 'opt', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (i === item.answer) { b.classList.add('correct'); b.prepend('✓ '); right(); }
+        else {
+          b.classList.add('tried'); b.disabled = true;
+          wrong(() => { const c = btns[item.answer]; c.classList.add('correct'); c.prepend('✓ '); });
+        }
+      }
+    }, el('span', { class: 'num', text: (i + 1) + '' }), ' ', o));
+    area.append(...btns);
+  } else if (item.kind === 'tap') {
+    const chosen = new Set();
+    const words = item.tokens.map((w, i) => el('button', {
+      class: 'word', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (!item.multi) { chosen.clear(); chosen.add(i); check(); return; }
+        if (chosen.has(i)) { chosen.delete(i); b.classList.remove('sel'); } else { chosen.add(i); b.classList.add('sel'); }
+      }
+    }, w));
+    area.append(el('div', { class: 'words' }, words));
+    const check = () => {
+      const ans = new Set(item.answer);
+      const ok = chosen.size === ans.size && [...chosen].every(x => ans.has(x));
+      if (ok) { item.answer.forEach(i => { words[i].classList.add('correct'); words[i].prepend('✓ '); }); right(); }
+      else {
+        if (!item.multi) [...chosen].forEach(i => { words[i].classList.add('tried'); words[i].disabled = true; });
+        else { chosen.clear(); words.forEach(w => w.classList.remove('sel')); }
+        wrong(() => item.answer.forEach(i => { words[i].classList.add('correct'); words[i].prepend('✓ '); }));
+      }
+    };
+    if (item.multi) area.append(el('button', { class: 'big', onclick: () => { if (!locked) check(); }, text: 'Sprawdź' }));
+  } else if (item.kind === 'tiles') {
+    const line = el('div', { class: 'line', 'aria-label': 'Twoje zdanie' });
+    const pool = el('div', { class: 'pool' });
+    const placed = [];
+    const tiles = item.tiles.map(t => el('button', {
+      class: 'tile', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (b.parentNode === pool) { line.append(b); placed.push(b); }
+        else { pool.append(b); placed.splice(placed.indexOf(b), 1); }
+      }
+    }, t));
+    pool.append(...tiles);
+    const answerText = item.answer.join(' ');
+    area.append(el('p', { class: 'small-note', text: 'Klikaj kafelki po kolei. Kliknij kafelek w zdaniu, żeby go cofnąć. Nie wszystkie kafelki są potrzebne.' }),
+      line, pool,
+      el('button', {
+        class: 'big', onclick: () => {
+          if (locked) return;
+          const got = placed.map(b => b.textContent.toLowerCase()).join(' ');
+          if (got === answerText.toLowerCase()) { line.classList.add('correct'); right(); }
+          else {
+            wrong(() => { line.replaceChildren(el('span', { class: 'solution', text: '✓ ' + T.cap(answerText) + '.' })); line.classList.add('correct'); });
+            if (!locked) { placed.splice(0).forEach(b => pool.append(b)); }
+          }
+        }, text: 'Sprawdź'
+      }));
+  }
+  show(card);
+  const first = card.querySelector('.opt, .word, .tile');
+  if (first) first.focus();
+}
+
+function pause() {
+  stopTimer(true);
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Przerwa' }),
+    el('p', { text: 'Twój postęp jest zapisany. Wróć, kiedy chcesz – nawet jutro.' }),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => { startTimer(); nextQuestion(); }, text: 'Wracam' }),
+    el('button', { class: 'big', onclick: () => home(), text: 'Menu' }));
+  show(box);
+}
+
+function finish() {
+  stopTimer(true);
+  const ss = state.session;
+  const ok = ss.results.filter(r => r.ok).length;
+  const bySub = {};
+  ss.results.forEach(r => { (bySub[r.sub] = bySub[r.sub] || { ok: 0, n: 0 }); bySub[r.sub].n++; if (r.ok) bySub[r.sub].ok++; });
+  const good = Object.entries(bySub).filter(([, v]) => v.ok === v.n).map(([k]) => GAME.subLabels[k] || k);
+  const work = Object.entries(bySub).filter(([, v]) => v.ok < v.n).map(([k]) => GAME.subLabels[k] || k);
+  // dni z rzędu
+  const t = today();
+  if (state.streak.last !== t) {
+    state.streak.days = state.streak.last === yesterday() ? (state.streak.days || 0) + 1 : 1;
+    state.streak.last = t;
+  }
+  // awans poziomu
+  let msg = '';
+  const recent = state.hist.filter(h => h.l === state.level).slice(-12);
+  if (state.level < 3 && recent.length >= 10 && recent.filter(h => h.ok).length / recent.length >= 0.8) {
+    state.level++; state.hist = [];
+    msg = 'Brawo! Odblokowany ' + levelLabel(state.level) + '.';
+  }
+  const secs = Math.round(ss.elapsed / 1000);
+  state.session = null; save();
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Koniec treningu' }),
+    el('p', null, el('strong', { text: 'Za pierwszym razem: ' + ok + ' z ' + ss.results.length + '.' })),
+    good.length ? el('p', { text: 'Dobrze idzie: ' + good.join(', ') + '.' }) : null,
+    work.length ? el('p', { text: 'Wróci w powtórce: ' + work.join(', ') + '.' }) : null,
+    state.settings.timer ? el('p', { text: 'Czas: ' + Math.floor(secs / 60) + ' min ' + (secs % 60) + ' s.' }) : null,
+    el('p', { text: 'Dni z rzędu: ' + state.streak.days + '.' }),
+    msg ? el('p', { class: 'note', text: msg }) : null,
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => startSession(), text: 'Jeszcze jeden trening' }),
+    el('button', { class: 'big', onclick: () => home(), text: 'Menu' }));
+  show(box);
+}
+
+/* Stoper tylko w trybie na czas (domyślnie wyłączony) */
+let timerId = null;
+function startTimer() {
+  const ss = state.session; if (!ss) return;
+  ss.t0 = Date.now();
+  const clock = document.getElementById('clock');
+  clock.classList.toggle('hidden', !state.settings.timer);
+  clearInterval(timerId);
+  if (!state.settings.timer) return;
+  timerId = setInterval(() => {
+    const s = Math.round((ss.elapsed + Date.now() - ss.t0) / 1000);
+    clock.textContent = '⏱ ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }, 1000);
+}
+function stopTimer(accumulate) {
+  clearInterval(timerId); timerId = null;
+  const ss = state && state.session;
+  if (accumulate && ss && ss.t0) { ss.elapsed += Date.now() - ss.t0; ss.t0 = 0; save(); }
+  const clock = document.getElementById('clock'); if (clock) clock.classList.add('hidden');
+}
+
+function settings() {
+  stopTimer(true);
+  const s = state.settings;
+  const radio = (name, val, label, cur, onch) => el('label', { class: 'opt-row' },
+    el('input', { type: 'radio', name, value: val, checked: cur === val, onchange: onch }), ' ', label);
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Ustawienia' }),
+    el('fieldset', null, el('legend', { text: 'Wielkość liter' }),
+      ['normalna', 'duża', 'bardzo duża'].map((l, i) => radio('font', i, l, s.font, () => { s.font = i; applySettings(); save(); }))),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.spacing, onchange: e => { s.spacing = e.target.checked; applySettings(); save(); } }), ' Większe odstępy między literami i liniami'),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.cream, onchange: e => { s.cream = e.target.checked; applySettings(); save(); } }), ' Kremowe tło zamiast białego'),
+    el('fieldset', null, el('legend', { text: 'Pytań w jednym treningu' }),
+      [5, 8, 12].map(n => radio('len', n, n + '', s.len, () => { s.len = n; save(); }))),
+    el('fieldset', null, el('legend', { text: 'Poziom' }),
+      [1, 2, 3].map(l => radio('lvl', l, levelLabel(l), state.level, () => { state.level = l; state.hist = []; save(); }))),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.timer, onchange: e => { s.timer = e.target.checked; save(); } }), ' Tryb na czas (stoper) – nieobowiązkowy'),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => home(), text: 'Gotowe' }),
+    el('details', { class: 'help' }, el('summary', { text: 'Wyczyść postęp' }),
+      el('p', { text: 'Usuwa poziom, powtórki i dni z rzędu w tej grze.' }),
+      el('button', { class: 'big', onclick: () => { const keep = state.settings; state = defaultState(); state.settings = keep; save(); home('Postęp wyczyszczony.'); }, text: 'Tak, wyczyść' })));
+  show(box);
+}
+
+function init() {
+  const saved = Store.get(KEY(), null);
+  state = Object.assign(defaultState(), saved || {});
+  state.settings = Object.assign(defaultState().settings, state.settings || {});
+  document.title = GAME.title;
+  applySettings();
+  Speech.init(() => {});
+  document.addEventListener('keydown', e => {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9) { const b = document.querySelectorAll('#main .opt')[n - 1]; if (b && !b.disabled) b.click(); }
+  });
+  home();
+}
+
+if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', init);
+
+</script>
+<script>
+'use strict';
+/* Gra 2: Detektyw stron (strona czynna i bierna, czasowniki przechodnie, dopełnienie bliższe). Podręcznik s. 75–78. */
+
+const G2 = (() => {
+  // wykonawcy: [mianownik, biernik, rodzaj]  (m, f, mo = l.mn. męskoosobowa, nmo = l.mn. niemęskoosobowa)
+  const AG = {};
+  [['detektyw', 'detektywa', 'm'], ['mama', 'mamę', 'f'], ['tata', 'tatę', 'm'], ['babcia', 'babcię', 'f'], ['dziadek', 'dziadka', 'm'],
+   ['sąsiad', 'sąsiada', 'm'], ['sąsiadka', 'sąsiadkę', 'f'], ['strażak', 'strażaka', 'm'], ['policjant', 'policjanta', 'm'],
+   ['nauczycielka', 'nauczycielkę', 'f'], ['uczniowie', 'uczniów', 'mo'], ['dzieci', 'dzieci', 'nmo'], ['Ola', 'Olę', 'f'],
+   ['Kuba', 'Kubę', 'm'], ['Tomek', 'Tomka', 'm'], ['kucharz', 'kucharza', 'm'], ['mechanik', 'mechanika', 'm'], ['turyści', 'turystów', 'mo'],
+   ['koleżanki', 'koleżanki', 'nmo'], ['harcerze', 'harcerzy', 'mo'], ['ciocia', 'ciocię', 'f'], ['wujek', 'wujka', 'm'], ['Hania', 'Hanię', 'f'],
+   ['Bartek', 'Bartka', 'm'], ['dyrektor', 'dyrektora', 'm'], ['robotnicy', 'robotników', 'mo'], ['goście', 'gości', 'mo'], ['malarz', 'malarza', 'm']]
+    .forEach(([nom, acc, g]) => { AG[nom] = { nom, acc, g }; });
+  const GI = { m: 0, f: 1, mo: 2, nmo: 3 };
+
+  // czasowniki dokonane: past [m,f,mo,nmo], fut [lp, lm], part (forma m), partMo (l.mn. męskoosobowa), imp (forma na -no/-to), inf
+  // objs: [mianownik, biernik, rodzaj (m,f,n,mo,nmo)]
+  const V = [
+    { inf: 'zbadać', past: ['zbadał', 'zbadała', 'zbadali', 'zbadały'], fut: ['zbada', 'zbadają'], part: 'zbadany', imp: 'zbadano',
+      ag: ['detektyw', 'policjant'], objs: [['ślady', 'ślady', 'nmo'], ['odcisk palca', 'odcisk palca', 'm'], ['miejsce zdarzenia', 'miejsce zdarzenia', 'n']] },
+    { inf: 'napisać', past: ['napisał', 'napisała', 'napisali', 'napisały'], fut: ['napisze', 'napiszą'], part: 'napisany', imp: 'napisano',
+      ag: ['babcia', 'Ola', 'uczniowie', 'Kuba', 'ciocia'], objs: [['list', 'list', 'm'], ['wypracowanie', 'wypracowanie', 'n'], ['wiersz', 'wiersz', 'm'], ['kartka', 'kartkę', 'f']] },
+    { inf: 'upiec', past: ['upiekł', 'upiekła', 'upiekli', 'upiekły'], fut: ['upiecze', 'upieką'], part: 'upieczony', imp: 'upieczono',
+      ag: ['mama', 'babcia', 'tata', 'kucharz', 'ciocia'], objs: [['ciasto', 'ciasto', 'n'], ['tort', 'tort', 'm'], ['chleb', 'chleb', 'm'], ['ciasteczka', 'ciasteczka', 'nmo']] },
+    { inf: 'naprawić', past: ['naprawił', 'naprawiła', 'naprawili', 'naprawiły'], fut: ['naprawi', 'naprawią'], part: 'naprawiony', imp: 'naprawiono',
+      ag: ['tata', 'mechanik', 'dziadek', 'wujek'], objs: [['rower', 'rower', 'm'], ['płot', 'płot', 'm'], ['zegar', 'zegar', 'm'], ['lampa', 'lampę', 'f'], ['drzwi', 'drzwi', 'nmo']] },
+    { inf: 'umyć', past: ['umył', 'umyła', 'umyli', 'umyły'], fut: ['umyje', 'umyją'], part: 'umyty', imp: 'umyto',
+      ag: ['mama', 'tata', 'Tomek', 'dzieci', 'Hania'], objs: [['okna', 'okna', 'nmo'], ['samochód', 'samochód', 'm'], ['naczynia', 'naczynia', 'nmo'], ['podłoga', 'podłogę', 'f']] },
+    { inf: 'przeczytać', past: ['przeczytał', 'przeczytała', 'przeczytali', 'przeczytały'], fut: ['przeczyta', 'przeczytają'], part: 'przeczytany', imp: 'przeczytano',
+      ag: ['Ola', 'uczniowie', 'babcia', 'Bartek', 'koleżanki'], objs: [['książka', 'książkę', 'f'], ['list', 'list', 'm'], ['artykuł', 'artykuł', 'm'], ['wiersz', 'wiersz', 'm']] },
+    { inf: 'namalować', past: ['namalował', 'namalowała', 'namalowali', 'namalowały'], fut: ['namaluje', 'namalują'], part: 'namalowany', imp: 'namalowano',
+      ag: ['Hania', 'dzieci', 'malarz', 'Kuba'], objs: [['obraz', 'obraz', 'm'], ['portret', 'portret', 'm'], ['plakat', 'plakat', 'm'], ['tęcza', 'tęczę', 'f']] },
+    { inf: 'znaleźć', past: ['znalazł', 'znalazła', 'znaleźli', 'znalazły'], fut: ['znajdzie', 'znajdą'], part: 'znaleziony', imp: 'znaleziono',
+      ag: ['detektyw', 'Tomek', 'sąsiadka', 'harcerze'], objs: [['klucze', 'klucze', 'nmo'], ['portfel', 'portfel', 'm'], ['zegarek', 'zegarek', 'm'], ['mapa', 'mapę', 'f']] },
+    { inf: 'uratować', past: ['uratował', 'uratowała', 'uratowali', 'uratowały'], fut: ['uratuje', 'uratują'], part: 'uratowany', imp: 'uratowano',
+      ag: ['strażak', 'policjant', 'harcerze', 'sąsiad'], objs: [['kot', 'kota', 'm'], ['pies', 'psa', 'm'], ['pisklę', 'pisklę', 'n'], ['kotka', 'kotkę', 'f']] },
+    { inf: 'złapać', past: ['złapał', 'złapała', 'złapali', 'złapały'], fut: ['złapie', 'złapią'], part: 'złapany', partMo: 'złapani', imp: 'złapano',
+      ag: ['policjant', 'detektyw'], objs: [['złodziej', 'złodzieja', 'm'], ['oszust', 'oszusta', 'm'], ['złodzieje', 'złodziei', 'mo']] },
+    { inf: 'zaprosić', past: ['zaprosił', 'zaprosiła', 'zaprosili', 'zaprosiły'], fut: ['zaprosi', 'zaproszą'], part: 'zaproszony', partMo: 'zaproszeni', imp: 'zaproszono',
+      ag: ['Ola', 'Kuba', 'nauczycielka', 'ciocia'], objs: [['goście', 'gości', 'mo'], ['koleżanka', 'koleżankę', 'f'], ['sąsiedzi', 'sąsiadów', 'mo'], ['babcia', 'babcię', 'f']] },
+    { inf: 'nagrodzić', past: ['nagrodził', 'nagrodziła', 'nagrodzili', 'nagrodziły'], fut: ['nagrodzi', 'nagrodzą'], part: 'nagrodzony', partMo: 'nagrodzeni', imp: 'nagrodzono',
+      ag: ['nauczycielka', 'dyrektor'], objs: [['zwycięzcy', 'zwycięzców', 'mo'], ['uczennica', 'uczennicę', 'f'], ['Bartek', 'Bartka', 'm']] },
+    { inf: 'zbudować', past: ['zbudował', 'zbudowała', 'zbudowali', 'zbudowały'], fut: ['zbuduje', 'zbudują'], part: 'zbudowany', imp: 'zbudowano',
+      ag: ['harcerze', 'dziadek', 'dzieci', 'robotnicy'], objs: [['szałas', 'szałas', 'm'], ['most', 'most', 'm'], ['wieża', 'wieżę', 'f'], ['karmnik', 'karmnik', 'm']] },
+    { inf: 'posprzątać', past: ['posprzątał', 'posprzątała', 'posprzątali', 'posprzątały'], fut: ['posprząta', 'posprzątają'], part: 'posprzątany', imp: 'posprzątano',
+      ag: ['Hania', 'Tomek', 'dzieci', 'mama'], objs: [['pokój', 'pokój', 'm'], ['kuchnia', 'kuchnię', 'f'], ['klasa', 'klasę', 'f']] },
+    { inf: 'kupić', past: ['kupił', 'kupiła', 'kupili', 'kupiły'], fut: ['kupi', 'kupią'], part: 'kupiony', imp: 'kupiono',
+      ag: ['tata', 'babcia', 'turyści', 'ciocia'], objs: [['bilety', 'bilety', 'nmo'], ['chleb', 'chleb', 'm'], ['prezent', 'prezent', 'm'], ['gazeta', 'gazetę', 'f']] },
+    { inf: 'przygotować', past: ['przygotował', 'przygotowała', 'przygotowali', 'przygotowały'], fut: ['przygotuje', 'przygotują'], part: 'przygotowany', imp: 'przygotowano',
+      ag: ['mama', 'uczniowie', 'kucharz', 'koleżanki'], objs: [['obiad', 'obiad', 'm'], ['kolacja', 'kolację', 'f'], ['przedstawienie', 'przedstawienie', 'n'], ['niespodzianka', 'niespodziankę', 'f']] },
+    { inf: 'zgubić', past: ['zgubił', 'zgubiła', 'zgubili', 'zgubiły'], fut: ['zgubi', 'zgubią'], part: 'zgubiony', imp: 'zgubiono',
+      ag: ['Tomek', 'turyści', 'Ola', 'wujek'], objs: [['klucze', 'klucze', 'nmo'], ['czapka', 'czapkę', 'f'], ['bilet', 'bilet', 'm'], ['parasol', 'parasol', 'm']] },
+    { inf: 'wysłać', past: ['wysłał', 'wysłała', 'wysłali', 'wysłały'], fut: ['wyśle', 'wyślą'], part: 'wysłany', imp: 'wysłano',
+      ag: ['babcia', 'Kuba', 'ciocia', 'sąsiadka'], objs: [['paczka', 'paczkę', 'f'], ['list', 'list', 'm'], ['kartka', 'kartkę', 'f'], ['życzenia', 'życzenia', 'nmo']] },
+    { inf: 'zjeść', past: ['zjadł', 'zjadła', 'zjedli', 'zjadły'], fut: ['zje', 'zjedzą'], part: 'zjedzony', imp: 'zjedzono',
+      ag: ['dzieci', 'Kuba', 'goście', 'Hania'], objs: [['ciasto', 'ciasto', 'n'], ['obiad', 'obiad', 'm'], ['zupa', 'zupę', 'f'], ['ciasteczka', 'ciasteczka', 'nmo']] },
+    { inf: 'obejrzeć', past: ['obejrzał', 'obejrzała', 'obejrzeli', 'obejrzały'], fut: ['obejrzy', 'obejrzą'], part: 'obejrzany', imp: 'obejrzano',
+      ag: ['uczniowie', 'Ola', 'turyści', 'dziadek'], objs: [['film', 'film', 'm'], ['przedstawienie', 'przedstawienie', 'n'], ['wystawa', 'wystawę', 'f'], ['mecz', 'mecz', 'm']] },
+    { inf: 'pomalować', past: ['pomalował', 'pomalowała', 'pomalowali', 'pomalowały'], fut: ['pomaluje', 'pomalują'], part: 'pomalowany', imp: 'pomalowano',
+      ag: ['tata', 'wujek', 'harcerze', 'dziadek'], objs: [['płot', 'płot', 'm'], ['ściana', 'ścianę', 'f'], ['drzwi', 'drzwi', 'nmo'], ['ławka', 'ławkę', 'f']] },
+  ];
+  // niedokonane (czas teraźniejszy): pres [lp, lm], part (ndk)
+  const VN = [
+    { inf: 'myć', pres: ['myje', 'myją'], part: 'myty', ag: ['mama', 'tata', 'Hania', 'dzieci'], objs: [['okna', 'okna', 'nmo'], ['samochód', 'samochód', 'm'], ['naczynia', 'naczynia', 'nmo'], ['podłoga', 'podłogę', 'f']] },
+    { inf: 'czytać', pres: ['czyta', 'czytają'], part: 'czytany', ag: ['Ola', 'uczniowie', 'babcia', 'dziadek'], objs: [['książka', 'książkę', 'f'], ['list', 'list', 'm'], ['gazeta', 'gazetę', 'f']] },
+    { inf: 'malować', pres: ['maluje', 'malują'], part: 'malowany', ag: ['malarz', 'wujek', 'harcerze'], objs: [['obraz', 'obraz', 'm'], ['płot', 'płot', 'm'], ['ściana', 'ścianę', 'f']] },
+    { inf: 'pisać', pres: ['pisze', 'piszą'], part: 'pisany', ag: ['Kuba', 'babcia', 'uczniowie'], objs: [['list', 'list', 'm'], ['wypracowanie', 'wypracowanie', 'n'], ['wiersz', 'wiersz', 'm']] },
+    { inf: 'budować', pres: ['buduje', 'budują'], part: 'budowany', ag: ['robotnicy', 'harcerze', 'dziadek'], objs: [['szałas', 'szałas', 'm'], ['most', 'most', 'm'], ['dom', 'dom', 'm']] },
+    { inf: 'sprzątać', pres: ['sprząta', 'sprzątają'], part: 'sprzątany', ag: ['Hania', 'Tomek', 'dzieci'], objs: [['pokój', 'pokój', 'm'], ['kuchnia', 'kuchnię', 'f'], ['klasa', 'klasę', 'f']] },
+    { inf: 'karmić', pres: ['karmi', 'karmią'], part: 'karmiony', ag: ['Ola', 'dziadek', 'dzieci'], objs: [['kot', 'kota', 'm'], ['pies', 'psa', 'm'], ['ptaki', 'ptaki', 'nmo']] },
+    { inf: 'wyprowadzać', pres: ['wyprowadza', 'wyprowadzają'], part: 'wyprowadzany', ag: ['Tomek', 'sąsiadka', 'Bartek'], objs: [['pies', 'psa', 'm'], ['psy', 'psy', 'nmo']] },
+    { inf: 'oglądać', pres: ['ogląda', 'oglądają'], part: 'oglądany', ag: ['turyści', 'Ola', 'dziadek'], objs: [['film', 'film', 'm'], ['mecz', 'mecz', 'm'], ['obrazy', 'obrazy', 'nmo']] },
+    { inf: 'naprawiać', pres: ['naprawia', 'naprawiają'], part: 'naprawiany', ag: ['mechanik', 'tata', 'wujek'], objs: [['rower', 'rower', 'm'], ['samochód', 'samochód', 'm'], ['zegar', 'zegar', 'm']] },
+  ];
+
+  const ZOST = { past: { m: 'został', f: 'została', n: 'zostało', mo: 'zostali', nmo: 'zostały' }, fut: { m: 'zostanie', f: 'zostanie', n: 'zostanie', mo: 'zostaną', nmo: 'zostaną' } };
+  const BYC = { pres: { m: 'jest', f: 'jest', n: 'jest', mo: 'są', nmo: 'są' }, past: { m: 'był', f: 'była', n: 'było', mo: 'byli', nmo: 'były' } };
+  const PL = g => g === 'mo' || g === 'nmo';
+  function part(v, g) {
+    const m = v.part;
+    if (g === 'm') return m;
+    if (g === 'f') return m.slice(0, -1) + 'a';
+    if (g === 'mo') return v.partMo || null;
+    return m.slice(0, -1) + 'e';
+  }
+  const TIME = { past: ['wczoraj', 'w sobotę', 'rano', 'po południu', 'w zeszłym tygodniu'], fut: ['jutro', 'w niedzielę', 'wieczorem', 'po lekcjach'], pres: ['codziennie', 'teraz', 'w każdą sobotę'] };
+
+  // pułapki
+  const ADJ = [['wesoły', 'wesoła', 'weseli', 'wesołe'], ['mądry', 'mądra', 'mądrzy', 'mądre'], ['szczęśliwy', 'szczęśliwa', 'szczęśliwi', 'szczęśliwe'],
+    ['zdrowy', 'zdrowa', 'zdrowi', 'zdrowe'], ['zmęczony', 'zmęczona', 'zmęczeni', 'zmęczone'], ['dumny', 'dumna', 'dumni', 'dumne'], ['głodny', 'głodna', 'głodni', 'głodne']];
+  const THING_IMIENNE = ['Zamek jest zabytkiem.', 'Ten obraz jest bardzo cenny.', 'Ta książka była ciekawa.', 'Mój rower jest czerwony.', 'Ciasto było pyszne.',
+    'Okna są duże.', 'Ten film był nudny.', 'Nasza klasa jest jasna.', 'Most jest bardzo długi.', 'Zupa była gorąca.', 'Ta gra jest trudna.', 'Pies sąsiada jest groźny.'];
+  const NOUN_ORZ = { m: ['kapitanem drużyny', 'przewodniczącym klasy', 'harcerzem'], f: ['skarbniczką klasy', 'harcerką', 'kapitanką drużyny'], mo: ['harcerzami', 'zwycięzcami'], nmo: ['harcerkami', 'zwyciężczyniami'] };
+  const PLACES = ['w domu', 'w pracy', 'w szkole', 'na boisku', 'w kinie', 'u babci', 'w parku', 'na wycieczce'];
+  const REFL = [['umył się', 'umyła się', 'umyli się', 'umyły się'], ['ubrał się', 'ubrała się', 'ubrali się', 'ubrały się'], ['uczesał się', 'uczesała się', 'uczesali się', 'uczesały się'],
+    ['schował się', 'schowała się', 'schowali się', 'schowały się'], ['ukrył się', 'ukryła się', 'ukryli się', 'ukryły się']];
+  const REFL_TAIL = ['przed wyjściem', 'szybko', 'za drzewem', 'przed lekcjami', 'w łazience'];
+  const HUM = Object.values(AG).filter(a => !['goście', 'robotnicy'].includes(a.nom));
+
+  const INTR = [ // nieprzechodnie: inf, past [m,f,mo,nmo], dodatek
+    ['spać', ['spał', 'spała', 'spali', 'spały'], ['długo', 'w namiocie', 'do południa']],
+    ['biec', ['biegł', 'biegła', 'biegli', 'biegły'], ['do szkoły', 'przez park', 'bardzo szybko']],
+    ['płakać', ['płakał', 'płakała', 'płakali', 'płakały'], ['w kinie', 'cicho', 'ze śmiechu']],
+    ['siedzieć', ['siedział', 'siedziała', 'siedzieli', 'siedziały'], ['na ławce', 'przy oknie', 'w ogrodzie']],
+    ['iść', ['szedł', 'szła', 'szli', 'szły'], ['do parku', 'na spacer', 'powoli']],
+    ['leżeć', ['leżał', 'leżała', 'leżeli', 'leżały'], ['na trawie', 'na kanapie', 'na plaży']],
+    ['chodzić', ['chodził', 'chodziła', 'chodzili', 'chodziły'], ['po lesie', 'po górach', 'na basen']],
+    ['odpoczywać', ['odpoczywał', 'odpoczywała', 'odpoczywali', 'odpoczywały'], ['w ogrodzie', 'po obiedzie', 'nad jeziorem']],
+    ['pływać', ['pływał', 'pływała', 'pływali', 'pływały'], ['w basenie', 'w morzu', 'długo']],
+    ['stać', ['stał', 'stała', 'stali', 'stały'], ['przy oknie', 'w kolejce', 'na przystanku']],
+    ['śmiać się', ['śmiał się', 'śmiała się', 'śmiali się', 'śmiały się'], ['głośno', 'z żartu', 'na przerwie']],
+    ['skakać', ['skakał', 'skakała', 'skakali', 'skakały'], ['przez kałuże', 'na trampolinie', 'z radości']],
+  ];
+  const ANIM_INTR = [['pies', 'szczekać', 'szczekał', ['głośno', 'na listonosza', 'całą noc']], ['kot', 'miauczeć', 'miauczał', ['pod drzwiami', 'cicho', 'rano']]];
+
+  // dopełnienie bliższe z dodatkowym dopełnieniem z przyimkiem
+  const ASK = [
+    { past: ['poprosił', 'poprosiła', 'poprosili', 'poprosiły'], objs: ['kolegę', 'nauczycielkę', 'tatę', 'sąsiada', 'babcię', 'wnuczkę', 'brata'], tails: ['o pomoc', 'o radę', 'o zgodę'] },
+    { past: ['zapytał', 'zapytała', 'zapytali', 'zapytały'], objs: ['sprzedawcę', 'policjanta', 'nauczycielkę', 'mamę', 'przechodnia'], tails: ['o drogę', 'o cenę', 'o godzinę'] },
+  ];
+
+  /* ---- budowanie zdań ---- */
+  function pickPair(R, list) {
+    const v = R.pick(list);
+    const a = AG[R.pick(v.ag)];
+    for (let k = 0; k < 10; k++) {
+      const o = R.pick(v.objs);
+      const p = part(v, o[2]);
+      if (p && o[0] !== a.nom) return { v, a, o: { nom: o[0], acc: o[1], g: o[2] }, p };
+    }
+    return null;
+  }
+  function active(R, tense) {
+    const list = tense === 'pres' ? VN : V;
+    const x = pickPair(R, list); if (!x) return null;
+    const vf = tense === 'pres' ? x.v.pres[PL(x.a.g) ? 1 : 0] : tense === 'fut' ? x.v.fut[PL(x.a.g) ? 1 : 0] : x.v.past[GI[x.a.g]];
+    const pf = tense === 'pres' ? BYC.pres[x.o.g] : ZOST[tense][x.o.g];
+    return Object.assign(x, { tense, vf, pf,
+      act: [x.a.nom, vf, x.o.acc], pas: [x.o.nom, pf, x.p, 'przez', x.a.acc] });
+  }
+  const S = words => T.sentence(words) + '.';
+  function withTime(R, words, tense) {
+    if (!R.chance(0.4)) return S(words);
+    const t = R.pick(TIME[tense]);
+    return R.chance(0.5) ? S([t].concat(words)) : S(words.concat([t]));
+  }
+  function tenseFor(R, level) { return level >= 3 && R.chance(0.3) ? 'pres' : R.chance(0.65) ? 'past' : 'fut'; }
+
+  /* ---- generatory rodzajów zdań do pytania „czy to strona bierna?” ---- */
+  function sentenceOf(sub, R, level) {
+    switch (sub) {
+      case 'S_bierna': { const x = active(R, tenseFor(R, level)); if (!x) return null; return { text: withTime(R, x.pas, x.tense), passive: true, x }; }
+      case 'S_czynna': { const x = active(R, tenseFor(R, level)); if (!x) return null; return { text: withTime(R, x.act, x.tense), passive: false, x }; }
+      case 'T_imienne': {
+        if (R.chance(0.4)) return { text: R.pick(THING_IMIENNE), passive: false };
+        const a = R.pick(HUM); const t = R.pick(['pres', 'past']); const cop = BYC[t][a.g];
+        const orz = R.chance(0.6) ? R.pick(ADJ)[GI[a.g]] : R.pick(NOUN_ORZ[a.g]);
+        return { text: S([a.nom, cop, orz]), passive: false, cop, orz };
+      }
+      case 'T_miejsce': {
+        const a = R.pick(HUM); const verb = R.chance(0.6) ? 'być' : 'zostać';
+        const cop = verb === 'być' ? BYC[R.pick(['pres', 'past'])][a.g] : ZOST.past[a.g];
+        const pl = R.pick(PLACES); return { text: S([a.nom, cop, pl]), passive: false, cop, pl };
+      }
+      case 'T_no_to': {
+        const v = R.pick(V); const o = R.pick(v.objs);
+        if (R.chance(0.7)) return { text: withTime(R, [v.imp, o[1]], 'past'), passive: false, form: v.imp };
+        const w = R.pick(['Trzeba', 'Warto', 'Należy']);
+        return { text: S([w, v.inf, o[1]]), passive: false, form: w.toLowerCase() };
+      }
+      case 'T_zwrotne': {
+        const a = R.pick(HUM); const f = R.pick(REFL)[GI[a.g]];
+        return { text: S([a.nom, f, R.pick(REFL_TAIL)]), passive: false, form: f };
+      }
+    }
+    return null;
+  }
+  function explainOf(sub, s) {
+    switch (sub) {
+      case 'S_bierna': return '„' + s.x.pf + ' ' + s.x.p + '” – to strona bierna: ' + (s.x.tense === 'pres' ? 'być' : 'zostać') + ' + słowo na -ny / -ty. Podmiot („' + s.x.o.nom + '”) nic nie robi – coś się z nim dzieje. (s. 75)';
+      case 'S_czynna': return 'Podmiot („' + s.x.a.nom + '”) sam wykonuje czynność: „' + s.x.vf + '”. To strona czynna. (s. 75)';
+      case 'T_imienne': return s.orz ? '„' + s.cop + ' ' + s.orz + '” mówi, kim albo jaki jest podmiot. To orzeczenie imienne, ale nie strona bierna – brak czynności, którą ktoś wykonuje na podmiocie.' : 'Tu „jest / był” łączy się ze słowem, które opisuje, jaki ktoś lub coś jest. Nikt nic nie robi z podmiotem – to nie strona bierna.';
+      case 'T_miejsce': return '„' + s.cop + ' ' + s.pl + '” mówi, gdzie ktoś jest. To nie strona bierna (nie ma słowa na -ny / -ty).';
+      case 'T_no_to': return '„' + s.form + '” to nie strona bierna. Formy na -no / -to oraz „trzeba, warto, należy” zaliczamy do strony czynnej. (s. 76)';
+      case 'T_zwrotne': return '„' + s.form + '” – ktoś robi coś sam sobie. To strona czynna, nie bierna.';
+    }
+    return '';
+  }
+  const HINT_PASSIVE = 'Strona bierna ma dwie części: „być” albo „zostać” + słowo na -ny, -na, -ne, -ty, -ta, -te od czynności (np. „zostały zbadane”). Podmiot nic nie robi – coś się z nim dzieje.';
+  const HINT_CZB = 'Trzy kroki: 1. co? kogo? → nowy podmiot. 2. zostać (albo być) + słowo na -ny / -ty, dopasowane do nowego podmiotu. 3. przez + kogo? (wykonawca).';
+  const HINT_BCZ = 'Kto to zrobił? To słowo po „przez” – będzie podmiotem (w mianowniku: kto?). Potem zwykły czasownik (np. zbadał), na końcu co? kogo?';
+
+  function wrongPassives(x) {
+    const out = [];
+    const table = x.tense === 'pres' ? BYC.pres : ZOST[x.tense];
+    const pf2 = ['m', 'f', 'n', 'mo', 'nmo'].map(g => table[g]).find(f => f !== x.pf);
+    if (pf2) out.push(S([x.o.nom, pf2, x.p, 'przez', x.a.acc]));
+    if (x.a.nom !== x.a.acc) out.push(S([x.o.nom, x.pf, x.p, 'przez', x.a.nom]));
+    out.push(S([x.o.nom, x.pf, x.vf, 'przez', x.a.acc]));
+    out.push(S([x.o.nom, x.pf, x.p, x.a.acc]));
+    return out;
+  }
+  function wrongActives(x) {
+    const out = [];
+    if (x.a.nom !== x.a.acc) out.push(S([x.a.acc, x.vf, x.o.acc]));
+    if (x.o.nom !== x.o.acc) out.push(S([x.a.nom, x.vf, x.o.nom]));
+    out.push(S([x.o.nom, x.vf, x.a.acc]));
+    out.push(S([x.a.nom, x.p, x.o.acc]));
+    out.push(S(['przez', x.a.acc, x.vf, x.o.acc]));
+    return out;
+  }
+  function tilesFor(R, correct, extras) {
+    const lc = new Set(correct.map(w => w.toLowerCase()));
+    const ex = [...new Set(extras.filter(w => w && !lc.has(w.toLowerCase())))];
+    return R.shuffle(correct.concat(R.sample(ex, Math.min(4, ex.length))));
+  }
+
+  const LEVEL = {
+    1: { kinds: { rozpoznaj: 4, czyBierna: 2, czbChoice: 3, bczChoice: 2 }, traps: { S_bierna: 3, S_czynna: 3 } },
+    2: { kinds: { rozpoznaj: 1, czyBierna: 4, czbTiles: 3, bczTiles: 2, przech: 2, dop: 2 }, traps: { S_bierna: 2, S_czynna: 1, T_imienne: 3, T_miejsce: 2 } },
+    3: { kinds: { czyBierna: 4, czbTiles: 3, bczTiles: 3, przech: 2, dop: 3 }, traps: { S_bierna: 2, S_czynna: 1, T_imienne: 2.5, T_miejsce: 1.5, T_no_to: 2.5, T_zwrotne: 1.5 } },
+  };
+
+  function generate(ctx) {
+    const { R, level } = ctx;
+    const L = LEVEL[level];
+    const kind = R.weighted(L.kinds);
+
+    if (kind === 'rozpoznaj') {
+      const sub = ctx.pick({ S_bierna: 1, S_czynna: 1 });
+      const s = sentenceOf(sub, R, level); if (!s) return null;
+      return { key: 'r|' + s.text, sub, kind: 'choice', prompt: 'W jakiej stronie jest czasownik w tym zdaniu?', text: s.text,
+        options: ['strona czynna', 'strona bierna'], answer: s.passive ? 1 : 0, hint: HINT_PASSIVE, explain: explainOf(sub, s) };
+    }
+    if (kind === 'czyBierna') {
+      const sub = ctx.pick(L.traps);
+      const s = sentenceOf(sub, R, level); if (!s) return null;
+      return { key: 'b|' + s.text, sub, kind: 'choice', prompt: 'Czy to zdanie jest w stronie biernej?', text: s.text,
+        options: ['tak, to strona bierna', 'nie, to nie jest strona bierna'], answer: s.passive ? 0 : 1, hint: HINT_PASSIVE, explain: explainOf(sub, s) };
+    }
+    if (kind === 'czbChoice' || kind === 'czbTiles') {
+      const x = active(R, tenseFor(R, level)); if (!x) return null;
+      const actText = S(x.act); const pasText = S(x.pas);
+      const expl = 'Poprawnie: „' + pasText + '” – nowy podmiot „' + x.o.nom + '”, potem „' + x.pf + ' ' + x.p + '” i „przez ' + x.a.acc + '”. (s. 75–76)';
+      if (kind === 'czbChoice') {
+        const wrong = R.sample(wrongPassives(x), 3);
+        const opts = R.shuffle([pasText].concat(wrong));
+        return { key: 'cc|' + actText, sub: 'P_czb', kind: 'choice', prompt: 'Które zdanie to poprawna strona bierna?', text: actText, options: opts, answer: opts.indexOf(pasText), hint: HINT_CZB, explain: expl };
+      }
+      const g2 = R.pick(['m', 'f', 'nmo', 'mo'].filter(g => g !== x.o.g));
+      const extras = [x.tense === 'pres' ? BYC.pres[g2] : ZOST[x.tense][g2], part(x.v, g2), x.a.nom, x.vf, x.o.acc];
+      return { key: 'ct|' + actText, sub: 'P_czb', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie biernej.', text: actText,
+        tiles: tilesFor(R, x.pas, extras), answer: x.pas, hint: HINT_CZB, explain: expl };
+    }
+    if (kind === 'bczChoice' || kind === 'bczTiles') {
+      const x = active(R, tenseFor(R, level)); if (!x) return null;
+      const actText = S(x.act); const pasText = S(x.pas);
+      const expl = 'Poprawnie: „' + actText + '” – wykonawca „' + x.a.nom + '” jest podmiotem, czasownik „' + x.vf + '”, a „' + x.o.acc + '” to dopełnienie. (s. 75–76)';
+      if (kind === 'bczChoice') {
+        const wrong = R.sample(wrongActives(x), 3);
+        const opts = R.shuffle([actText].concat(wrong));
+        return { key: 'bc|' + pasText, sub: 'P_bcz', kind: 'choice', prompt: 'Które zdanie to poprawna strona czynna?', text: pasText, options: opts, answer: opts.indexOf(actText), hint: HINT_BCZ, explain: expl };
+      }
+      const otherVf = x.tense === 'pres' ? x.v.pres[PL(x.a.g) ? 0 : 1] : x.tense === 'fut' ? x.v.fut[PL(x.a.g) ? 0 : 1] : x.v.past[(GI[x.a.g] + 1) % 4];
+      const extras = [x.a.acc, otherVf, x.o.nom, 'przez', x.p];
+      return { key: 'bt|' + pasText, sub: 'P_bcz', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie czynnej.', text: pasText,
+        tiles: tilesFor(R, x.act, extras), answer: x.act, hint: HINT_BCZ, explain: expl };
+    }
+    if (kind === 'przech') {
+      const sub = ctx.pick({ I_przech: 1, I_nieprzech: 1.3 });
+      if (sub === 'I_przech') {
+        const x = active(R, 'past'); if (!x) return null;
+        const text = withTime(R, x.act, 'past');
+        return { key: 'i|' + text, sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
+          options: ['tak', 'nie'], answer: 0, hint: 'Sprawdź, czy z tym czasownikiem powiesz „został …ny” albo „jest …ny”.',
+          explain: 'Tak: „' + S(x.pas) + '”. Czasownik „' + x.v.inf + '” jest przechodni – ma stronę bierną. (s. 77)' };
+      }
+      let text, inf;
+      if (R.chance(0.2)) { const an = R.pick(ANIM_INTR); inf = an[1]; text = S([an[0], an[2], R.pick(an[3])]); }
+      else { const a = R.pick(HUM); const iv = R.pick(INTR); inf = iv[0]; text = S([a.nom, iv[1][GI[a.g]], R.pick(iv[2])]); }
+      return { key: 'n|' + text, sub, kind: 'choice', prompt: 'Czy to zdanie można zamienić na stronę bierną?', text,
+        options: ['tak', 'nie'], answer: 1, hint: 'Sprawdź, czy z tym czasownikiem powiesz „został …ny” albo „jest …ny”. Czy ktoś coś robi z kimś lub z czymś?',
+        explain: 'Nie. „' + inf + '” to czasownik nieprzechodni – nie ma strony biernej (nie powiesz „został …”). (s. 77)' };
+    }
+    if (kind === 'dop') {
+      let tokens, idx, text, expl;
+      if (level >= 3 && R.chance(0.45)) {
+        const v = R.pick(ASK); const a = R.pick(HUM);
+        const obj = R.pick(v.objs.filter(o => o !== a.acc)); const tail = R.pick(v.tails);
+        text = S([a.nom, v.past[GI[a.g]], obj, tail]);
+        tokens = T.words(text); idx = tokens.findIndex(w => T.bare(w) === obj);
+        expl = '„' + obj + '” odpowiada na pytanie kogo? i w stronie biernej byłoby podmiotem. „' + tail + '” ma przyimek – to inne dopełnienie, nie bliższe. (s. 76)';
+      } else {
+        let x = null;
+        for (let k = 0; k < 20 && !x; k++) { const y = active(R, R.pick(['past', 'fut'])); if (y && !/\s/.test(y.o.acc) && y.o.acc !== y.a.nom.toLowerCase()) x = y; }
+        if (!x) return null;
+        text = withTime(R, x.act, x.tense);
+        tokens = T.words(text); idx = tokens.findIndex(w => T.bare(w) === x.o.acc.toLowerCase());
+        expl = '„' + x.o.acc + '” odpowiada na pytanie co? kogo? W stronie biernej staje się podmiotem: „' + S(x.pas) + '” (s. 76)';
+      }
+      if (idx < 0) return null;
+      return { key: 'd|' + text, sub: 'D_dop', kind: 'tap', prompt: 'Kliknij dopełnienie bliższe (kogo? co?).', text: '', tokens, answer: [idx],
+        hint: 'Zadaj pytanie: kogo? co? – bez przyimka. Dopełnienie bliższe w stronie biernej zostałoby podmiotem.', explain: expl };
+    }
+    return null;
+  }
+
+  return {
+    id: 'strona', title: 'Detektyw stron',
+    intro: 'Strona czynna i bierna: rozpoznawanie, zamiana zdań, pułapki, dopełnienie bliższe. Zdania losują się z dużego słownika (podręcznik s. 75–78).',
+    levelNames: { 1: 'rozpoznaj i wybierz', 2: 'układaj zdania i pułapki', 3: 'trudne pułapki, czas teraźniejszy' },
+    subLabels: { S_bierna: 'rozpoznawanie strony biernej', S_czynna: 'rozpoznawanie strony czynnej', T_imienne: '„jest wesoły / jest zabytkiem” – to nie strona bierna',
+      T_miejsce: '„jest w domu” – to nie strona bierna', T_no_to: 'formy na -no / -to i „trzeba”', T_zwrotne: 'czasowniki z „się”',
+      P_czb: 'zamiana na stronę bierną', P_bcz: 'zamiana na stronę czynną', I_przech: 'czasowniki przechodnie', I_nieprzech: 'czasowniki nieprzechodnie', D_dop: 'dopełnienie bliższe' },
+    generate: ctx => { for (let i = 0; i < 10; i++) { const it = generate(ctx); if (it) return it; } return null; },
+  };
+})();
+const GAME = G2;
+
+</script>
+</body>
+</html>
