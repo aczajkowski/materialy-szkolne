@@ -16,8 +16,11 @@ klasa-6/
     ruchy-ziemi/                Ruchy Ziemi
     mapa-europy/                Mapa fizyczna Europy (gra)
   polski/
+    fantazja/                   Rozdział I „Fantazja” (ściągi, sprawdzian)
+    dociekliwosc/               Rozdział II „Dociekliwość” (ściągi, sprawdzian)
+    czytanie-ze-zrozumieniem/   Czytanie ze zrozumieniem (poradnik, testy)
     orzeczenie/                 Orzeczenie imienne i czasownikowe (gra)
-    strona-czynna-i-bierna/     Strona czynna i bierna (gra)
+    strona-czynna-i-bierna/     Strona czynna i bierna (pigułka, ściąga, kartkówka, gra)
     aspekt-czasownika/          Aspekt czasownika (gra)
 ```
 
@@ -45,7 +48,33 @@ Układ Słoneczny, ruch obrotowy i obiegowy Ziemi, czas na Ziemi, strefy oświet
 
 ### Język polski
 
-Gry do podręcznika „Zamieńmy słowo 6” (rozdział II). Wspólne zasady: zadania generują się z reguł i słownika form,
+Materiały do podręcznika „Zamieńmy słowo 6” (WSiP). Definicje z podręcznika z numerami stron; sprawdziany do ćwiczeń
+bez klucza odpowiedzi.
+
+#### Rozdział I „Fantazja” (`klasa-6/polski/fantazja/`)
+
+| Plik | Co to jest |
+|---|---|
+| `sciaga.pdf` | Ściąga (2 str.): tekst kultury, środki poetyckie, wiersz biały, realność i fikcja, fakt i opinia, fantasy i SF, narracja, opowiadanie fantastyczne, wyrazy wieloznaczne, słownictwo wartościujące, rzeczowniki osobliwe, pisownia. Podręcznik s. 8–50. |
+| `sciaga-mini.pdf` | Mini-ściąga (1 str.): powtórka w 5 minut. |
+| `sprawdzian.pdf` | Sprawdzian do ćwiczeń: 18 zadań (30 pkt). Bez klucza odpowiedzi. |
+
+#### Rozdział II „Dociekliwość” (`klasa-6/polski/dociekliwosc/`)
+
+| Plik | Co to jest |
+|---|---|
+| `sciaga.pdf` | Ściąga (2 str.): tekst popularnonaukowy, pytania otwarte i zamknięte, język mówiony i pisany, autoportret i autobiografia, opowiadanie detektywistyczne i alibi, neologizm, piosenka i pytanie retoryczne; aspekt, strona czynna i bierna, czasowniki przechodnie, orzeczenie. Podręcznik s. 52–88. |
+| `sciaga-mini.pdf` | Mini-ściąga (1 str.): powtórka w 5 minut. |
+| `sprawdzian.pdf` | Sprawdzian do ćwiczeń: 20 zadań (30 pkt). Bez klucza odpowiedzi. |
+
+#### Czytanie ze zrozumieniem (`klasa-6/polski/czytanie-ze-zrozumieniem/`)
+
+| Plik | Co to jest |
+|---|---|
+| `poradnik.pdf` | Poradnik (1 str.): jak czytać polecenia, szukać w tekście, cytować, odpowiadać pełnym zdaniem, wyciągać wnioski. |
+| `testy.pdf` | Trzy testy do ćwiczeń (po 15 pkt) na krótkich tekstach: popularnonaukowym, opowiadaniu i tekście o wilkach. Bez klucza odpowiedzi. |
+
+Gry (`gra.html` w trzech katalogach niżej) mają wspólne zasady: zadania generują się z reguł i słownika form,
 więc za każdym razem są inne; trzy poziomy z awansem; pytania, które sprawiły kłopot, wracają po 1, 3, 7 i 14 dniach
 (postęp w pamięci przeglądarki). Bez limitu czasu (stoper można włączyć) i bez komunikatów „źle”: po pomyłce jest
 wskazówka i druga próba. Przycisk „Przeczytaj” czyta polecenie na głos (polski głos przeglądarki), w ustawieniach
@@ -61,6 +90,9 @@ większa czcionka, odstępy i kremowe tło.
 
 | Plik | Co to jest |
 |---|---|
+| `pigulka.pdf` | Pigułka (2 str., duża czcionka): najważniejsze w prostych słowach, zamiana w 3 krokach, pułapki, mini-test, „na sprawdzianie spokojnie”. |
+| `sciaga.pdf` | Ściąga (1 str.): strona czynna i bierna, aspekt, czasowniki przechodnie, orzeczenie, częste pomyłki. |
+| `kartkowka.pdf` | Kartkówka do ćwiczeń: dwa warianty po 10 zadań (15 pkt). Bez klucza odpowiedzi. |
 | `gra.html` | Gra „Detektyw stron”: strona czynna czy bierna, zamiana zdań z kafelków w obie strony, pułapki („jest zabytkiem”, „jest w domu”, „umyto okna”, „umył się”), czasowniki przechodnie i nieprzechodnie, dopełnienie bliższe. Podręcznik s. 75–78. |
 
 #### Aspekt czasownika (`klasa-6/polski/aspekt-czasownika/`)
