@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Para aspektowa</title>
+<style>
+* { box-sizing: border-box; }
+html { font-size: 18px; }
+body { margin: 0; background: #fff; color: #111; font-family: Verdana, Arial, Helvetica, sans-serif; line-height: 1.6; }
+body.cream { background: #fbf6e9; }
+body.spacing { letter-spacing: 0.05em; word-spacing: 0.15em; line-height: 1.9; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 760px; margin: 0 auto; padding: 10px 16px; border-bottom: 2px solid #1f4e8c; }
+header .brand { font-weight: 700; font-size: 1rem; }
+#clock { font-weight: 700; }
+main { max-width: 760px; margin: 0 auto; padding: 12px 14px 48px; }
+.card { padding: 8px 2px; }
+h1 { font-size: 1.5rem; margin: 0.3em 0; }
+h2 { font-size: 1.3rem; margin: 0.3em 0; }
+p { margin: 0.5em 0; }
+.facts { padding-left: 1.2em; }
+.note { border: 2px solid #1b6e2f; border-radius: 8px; padding: 8px 12px; }
+.tag { display: inline-block; border: 2px solid #555; border-radius: 6px; padding: 0 8px; font-size: 0.85rem; }
+.toprow { display: flex; align-items: center; gap: 10px; }
+.progress { flex: 1; }
+.progress span { font-weight: 700; }
+.bar { height: 12px; border: 2px solid #1f4e8c; border-radius: 6px; margin-top: 4px; }
+.fill { height: 100%; background: #1f4e8c; }
+.prompt { font-weight: 700; font-size: 1.1rem; margin-top: 0.8em; }
+.sentence { font-size: 1.25rem; border-left: 6px solid #1f4e8c; padding: 6px 12px; margin: 0.6em 0 0.8em; }
+button { font: inherit; color: #111; cursor: pointer; }
+button.big { display: block; width: 100%; min-height: 56px; margin: 10px 0; padding: 10px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.05rem; font-weight: 700; }
+button.primary { background: #1f4e8c; color: #fff; }
+button.small { min-height: 44px; padding: 6px 12px; border: 2px solid #1f4e8c; border-radius: 8px; background: #fff; font-size: 0.9rem; }
+button.speak { margin: 4px 0 8px; }
+.answers { margin-top: 6px; }
+button.opt { display: block; width: 100%; text-align: left; min-height: 56px; margin: 8px 0; padding: 10px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.05rem; }
+.num { display: inline-block; min-width: 1.6em; font-weight: 700; color: #1f4e8c; }
+.words { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+button.word, button.tile { min-height: 52px; padding: 8px 14px; border: 2px solid #1f4e8c; border-radius: 10px; background: #fff; font-size: 1.1rem; }
+button.word.sel { border-width: 4px; font-weight: 700; }
+.line { min-height: 64px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; border: 2px dashed #1f4e8c; border-radius: 10px; margin: 8px 0; }
+.pool { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.small-note { font-size: 0.9rem; }
+.tried { border-style: dashed !important; color: #555 !important; }
+.correct { border: 4px solid #1b6e2f !important; font-weight: 700; }
+.solution { font-weight: 700; }
+.feedback p { margin: 0.4em 0; }
+.hint, .good, .reveal { border: 2px solid #1f4e8c; border-radius: 8px; padding: 8px 12px; }
+.good, .reveal { border-color: #1b6e2f; }
+.hidden { display: none !important; }
+fieldset { border: 2px solid #ccc; border-radius: 8px; margin: 10px 0; }
+.opt-row { display: block; padding: 8px 0; min-height: 44px; }
+input[type=radio], input[type=checkbox] { width: 22px; height: 22px; vertical-align: middle; }
+details.help { margin: 14px 0; }
+details.help summary { cursor: pointer; font-weight: 700; min-height: 44px; }
+button:focus-visible, summary:focus-visible { outline: 3px solid #b35c00; outline-offset: 2px; }
+@media (max-width: 480px) { html { font-size: 17px; } .sentence { font-size: 1.15rem; } }
+
+</style>
+</head>
+<body>
+<header><span class="brand">Polski kl. 6 · Para aspektowa</span><span id="clock" class="hidden"></span></header>
+<main id="main"><p>Ładowanie…</p><noscript>Ta gra potrzebuje włączonego JavaScriptu.</noscript></main>
+<script>
+'use strict';
+/* Wspólny silnik gier (polski kl. 6). Działa offline, bez bibliotek.
+   Gra definiuje obiekt GAME (w osobnym skrypcie) z polami:
+   id, title, intro, levelNames{1,2,3}, subLabels{sub:opis}, generate(ctx) -> item.
+   item: { key, sub, kind:'choice'|'tap'|'tiles', prompt, text?, options?, answer?,
+           tokens?, multi?, tiles?, hint, explain } */
+
+const S = (() => {
+  function seed32() {
+    const a = new Uint32Array(1);
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(a);
+    else a[0] = (Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0;
+    return a[0];
+  }
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const R = { rnd: mulberry32(seed32()) };
+  R.int = n => Math.floor(R.rnd() * n);
+  R.pick = arr => arr[R.int(arr.length)];
+  R.chance = p => R.rnd() < p;
+  R.shuffle = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = R.int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  R.sample = (arr, n) => R.shuffle(arr).slice(0, n);
+  R.weighted = obj => {
+    const e = Object.entries(obj).filter(([, w]) => w > 0);
+    const s = e.reduce((t, [, w]) => t + w, 0);
+    let x = R.rnd() * s;
+    for (const [k, w] of e) { x -= w; if (x < 0) return k; }
+    return e[e.length - 1][0];
+  };
+  return R;
+})();
+
+const T = {
+  cap: s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s,
+  low: s => s ? s.charAt(0).toLowerCase() + s.slice(1) : s,
+  sentence: parts => T.cap(parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()) ,
+  words: s => s.split(/\s+/).filter(Boolean),
+  bare: w => w.replace(/[.,!?;:„”"«»()]/g, '').toLowerCase(),
+};
+
+/* ---------- Pamięć (localStorage, bez błędów, gdy niedostępna) ---------- */
+const Store = (() => {
+  let ok = false;
+  try { const k = '__t'; localStorage.setItem(k, '1'); localStorage.removeItem(k); ok = true; } catch (e) { ok = false; }
+  const mem = {};
+  return {
+    get(k, d) { try { const v = ok ? localStorage.getItem(k) : mem[k]; return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { const s = JSON.stringify(v); if (ok) { try { localStorage.setItem(k, s); } catch (e) { mem[k] = s; } } else mem[k] = s; },
+    del(k) { if (ok) localStorage.removeItem(k); delete mem[k]; },
+  };
+})();
+
+const DAY = 86400000;
+const SRS_DAYS = [1, 3, 7, 14];
+
+function today() { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function yesterday() { const d = new Date(Date.now() - DAY); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+
+function defaultState() {
+  return {
+    level: 1, err: {}, seen: [], srs: [], hist: [],
+    streak: { last: '', days: 0 },
+    settings: { font: 1, spacing: false, cream: false, len: 8, timer: false },
+    session: null,
+  };
+}
+
+/* ---------- Kontekst dla generatora gry ---------- */
+function makeCtx(state, level) {
+  return {
+    R: S, T, level,
+    // wybór z wagami, z większą wagą dla typów, w których były błędy
+    pick(weights) {
+      const w = {};
+      for (const [k, v] of Object.entries(weights)) w[k] = v * (1 + 2.5 * (state.err[k] || 0));
+      return S.weighted(w);
+    },
+    errOf: k => state.err[k] || 0,
+  };
+}
+
+function freshItem(state, level, avoid) {
+  const ctx = makeCtx(state, level);
+  const seen = new Set(state.seen.concat(avoid || []));
+  let it = null;
+  for (let i = 0; i < 40; i++) {
+    it = GAME.generate(ctx);
+    if (it && !seen.has(it.key)) return it;
+  }
+  return it;
+}
+
+/* ---------- Interfejs ---------- */
+const UI = {};
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+}
+
+let state = null;
+const KEY = () => 'mspl6_' + GAME.id;
+function save() { Store.set(KEY(), state); }
+
+/* Czytanie na głos (Web Speech API, wbudowane w przeglądarkę) */
+const Speech = {
+  voice: null, ready: false,
+  init(cb) {
+    if (!('speechSynthesis' in window)) { cb(false); return; }
+    const find = () => {
+      const vs = window.speechSynthesis.getVoices() || [];
+      this.voice = vs.find(v => (v.lang || '').toLowerCase().startsWith('pl')) || null;
+      this.ready = !!this.voice;
+      cb(this.ready);
+    };
+    find();
+    window.speechSynthesis.addEventListener('voiceschanged', find);
+  },
+  say(text) {
+    if (!this.ready) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pl-PL'; u.voice = this.voice; u.rate = 0.9;
+    window.speechSynthesis.cancel(); window.speechSynthesis.speak(u);
+  },
+};
+
+function applySettings() {
+  const s = state.settings;
+  const root = document.documentElement;
+  root.style.fontSize = [18, 21, 24][s.font] + 'px';
+  document.body.classList.toggle('spacing', !!s.spacing);
+  document.body.classList.toggle('cream', !!s.cream);
+}
+
+function show(node) {
+  const main = document.getElementById('main');
+  main.replaceChildren(node);
+  window.scrollTo(0, 0);
+  const f = node.querySelector('[data-focus]');
+  if (f) f.focus();
+}
+
+function levelLabel(l) { return 'Poziom ' + l + ': ' + GAME.levelNames[l]; }
+
+function dueCount() { const now = Date.now(); return state.srs.filter(x => x.due <= now).length; }
+
+/* ---------- Ekran startowy ---------- */
+function home(msg) {
+  stopTimer();
+  const box = el('section', { class: 'card' },
+    el('h1', { text: GAME.title }),
+    el('p', { text: GAME.intro }),
+    msg ? el('p', { class: 'note', role: 'status', text: msg }) : null,
+    el('p', null, el('strong', { text: levelLabel(state.level) })),
+    el('ul', { class: 'facts' },
+      el('li', { text: 'Dni z rzędu: ' + (state.streak.days || 0) }),
+      el('li', { text: 'Do powtórki dzisiaj: ' + dueCount() }),
+      el('li', { text: 'Bez limitu czasu. Po pomyłce dostajesz wskazówkę i próbujesz jeszcze raz.' })),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => startSession(), text: state.session ? 'Wróć do treningu' : 'Zacznij trening' }),
+    el('button', { class: 'big', onclick: settings, text: 'Ustawienia' }),
+    el('details', { class: 'help' }, el('summary', { text: 'Jak grać?' }),
+      el('ol', null,
+        el('li', { text: 'Przeczytaj polecenie. Możesz kliknąć „Przeczytaj”, żeby je usłyszeć.' }),
+        el('li', { text: 'Wybierz odpowiedź. Jeśli się pomylisz, zobaczysz wskazówkę i spróbujesz jeszcze raz.' }),
+        el('li', { text: 'Zadania losują się za każdym razem inaczej. Pytania, które sprawiły kłopot, wrócą za kilka dni.' }),
+        el('li', { text: 'Możesz zrobić przerwę w każdej chwili – postęp się zapisze.' }))));
+  show(box);
+}
+
+/* ---------- Sesja ---------- */
+function startSession() {
+  if (!state.session) {
+    const now = Date.now();
+    const due = state.srs.filter(x => x.due <= now).slice(0, 3).map(x => Object.assign({}, x.item, { review: true }));
+    state.session = { queue: due, done: 0, total: state.settings.len, results: [], repeats: 0, t0: Date.now(), elapsed: 0, current: null, tries: 0 };
+    save();
+  }
+  startTimer();
+  nextQuestion();
+}
+
+function nextQuestion() {
+  const ss = state.session;
+  if (ss.done >= ss.total) { finish(); return; }
+  if (!ss.current) {
+    let it = ss.queue.length ? ss.queue.shift() : null;
+    if (!it) it = freshItem(state, state.level, ss.results.map(r => r.key));
+    ss.current = it; ss.tries = 0; save();
+  }
+  question(ss.current);
+}
+
+function rememberSeen(key) {
+  state.seen.push(key);
+  if (state.seen.length > 300) state.seen = state.seen.slice(-300);
+}
+
+function srsUpdate(item, firstTry) {
+  const i = state.srs.findIndex(x => x.item.key === item.key);
+  if (firstTry) {
+    if (i >= 0) {
+      const box = state.srs[i].box + 1;
+      if (box >= SRS_DAYS.length) state.srs.splice(i, 1);
+      else { state.srs[i].box = box; state.srs[i].due = Date.now() + SRS_DAYS[box] * DAY; }
+    }
+  } else {
+    const clean = Object.assign({}, item); delete clean.review; delete clean.repeat;
+    if (i >= 0) { state.srs[i].box = 0; state.srs[i].due = Date.now() + SRS_DAYS[0] * DAY; }
+    else state.srs.push({ item: clean, box: 0, due: Date.now() + SRS_DAYS[0] * DAY });
+    if (state.srs.length > 60) state.srs = state.srs.slice(-60);
+  }
+}
+
+function recordResult(item, firstTry) {
+  const ss = state.session;
+  const e = state.err[item.sub] || 0;
+  state.err[item.sub] = firstTry ? e * 0.8 : Math.min(1, e * 0.6 + 0.4);
+  if (!item.repeat) {
+    ss.results.push({ key: item.key, sub: item.sub, ok: firstTry });
+    state.hist.push({ l: state.level, ok: firstTry });
+    if (state.hist.length > 30) state.hist = state.hist.slice(-30);
+  }
+  rememberSeen(item.key);
+  srsUpdate(item, firstTry);
+  // jedna szybka powtórka w tej samej sesji (po 3 pytaniach)
+  if (!firstTry && !item.repeat && ss.repeats < 3) {
+    ss.queue.splice(Math.min(2, ss.queue.length), 0, Object.assign({}, item, { repeat: true }));
+    ss.repeats++; ss.total++;
+  }
+  ss.done++; ss.current = null;
+  save();
+}
+
+function progress() {
+  const ss = state.session;
+  const n = Math.min(ss.done + 1, ss.total);
+  return el('div', { class: 'progress' },
+    el('span', { text: 'Pytanie ' + n + ' z ' + ss.total }),
+    el('div', { class: 'bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': ss.total, 'aria-valuenow': ss.done },
+      el('div', { class: 'fill', style: 'width:' + Math.round(100 * ss.done / ss.total) + '%' })));
+}
+
+function speakText(item) {
+  return [item.prompt, item.text || '', item.options && item.kind === 'choice' ? 'Odpowiedzi: ' + item.options.join('; ') : ''].join('. ');
+}
+
+function question(item) {
+  const fb = el('div', { class: 'feedback', role: 'status', 'aria-live': 'polite' });
+  const next = el('button', { class: 'big primary hidden', onclick: () => nextQuestion(), text: 'Dalej' });
+  const area = el('div', { class: 'answers' });
+  const top = el('div', { class: 'toprow' }, progress(),
+    el('button', { class: 'small', onclick: pause, text: 'Pauza' }));
+  const speakBtn = Speech.ready ? el('button', { class: 'small speak', onclick: () => Speech.say(speakText(item)), text: '🔊 Przeczytaj' }) : null;
+  const card = el('section', { class: 'card' }, top,
+    item.review ? el('p', { class: 'tag', text: 'Powtórka' }) : (item.repeat ? el('p', { class: 'tag', text: 'Jeszcze raz' }) : null),
+    el('p', { class: 'prompt', text: item.prompt }),
+    item.text ? el('p', { class: 'sentence', text: item.text }) : null,
+    speakBtn, area, fb, next);
+
+  let locked = false;
+  function done(firstTry) {
+    locked = true;
+    recordResult(item, firstTry);
+    next.classList.remove('hidden');
+    next.setAttribute('data-focus', '');
+    next.focus();
+  }
+  function wrong(onReveal) {
+    const ss = state.session;
+    ss.tries++; save();
+    if (ss.tries === 1) {
+      fb.replaceChildren(el('p', { class: 'hint' }, el('strong', { text: 'Podpowiedź: ' }), item.hint), el('p', { text: 'Spróbuj jeszcze raz.' }));
+    } else {
+      onReveal();
+      fb.replaceChildren(el('p', { class: 'reveal' }, el('strong', { text: 'Poprawna odpowiedź jest zaznaczona znakiem ✓. ' }), item.explain));
+      done(false);
+    }
+  }
+  function right() {
+    fb.replaceChildren(el('p', { class: 'good' }, el('strong', { text: '✓ Dobrze! ' }), item.explain));
+    done(state.session.tries === 0);
+  }
+
+  if (item.kind === 'choice') {
+    const btns = item.options.map((o, i) => el('button', {
+      class: 'opt', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (i === item.answer) { b.classList.add('correct'); b.prepend('✓ '); right(); }
+        else {
+          b.classList.add('tried'); b.disabled = true;
+          wrong(() => { const c = btns[item.answer]; c.classList.add('correct'); c.prepend('✓ '); });
+        }
+      }
+    }, el('span', { class: 'num', text: (i + 1) + '' }), ' ', o));
+    area.append(...btns);
+  } else if (item.kind === 'tap') {
+    const chosen = new Set();
+    const words = item.tokens.map((w, i) => el('button', {
+      class: 'word', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (!item.multi) { chosen.clear(); chosen.add(i); check(); return; }
+        if (chosen.has(i)) { chosen.delete(i); b.classList.remove('sel'); } else { chosen.add(i); b.classList.add('sel'); }
+      }
+    }, w));
+    area.append(el('div', { class: 'words' }, words));
+    const check = () => {
+      const ans = new Set(item.answer);
+      const ok = chosen.size === ans.size && [...chosen].every(x => ans.has(x));
+      if (ok) { item.answer.forEach(i => { words[i].classList.add('correct'); words[i].prepend('✓ '); }); right(); }
+      else {
+        if (!item.multi) [...chosen].forEach(i => { words[i].classList.add('tried'); words[i].disabled = true; });
+        else { chosen.clear(); words.forEach(w => w.classList.remove('sel')); }
+        wrong(() => item.answer.forEach(i => { words[i].classList.add('correct'); words[i].prepend('✓ '); }));
+      }
+    };
+    if (item.multi) area.append(el('button', { class: 'big', onclick: () => { if (!locked) check(); }, text: 'Sprawdź' }));
+  } else if (item.kind === 'tiles') {
+    const line = el('div', { class: 'line', 'aria-label': 'Twoje zdanie' });
+    const pool = el('div', { class: 'pool' });
+    const placed = [];
+    const tiles = item.tiles.map(t => el('button', {
+      class: 'tile', onclick: ev => {
+        if (locked) return;
+        const b = ev.currentTarget;
+        if (b.parentNode === pool) { line.append(b); placed.push(b); }
+        else { pool.append(b); placed.splice(placed.indexOf(b), 1); }
+      }
+    }, t));
+    pool.append(...tiles);
+    const answerText = item.answer.join(' ');
+    area.append(el('p', { class: 'small-note', text: 'Klikaj kafelki po kolei. Kliknij kafelek w zdaniu, żeby go cofnąć. Nie wszystkie kafelki są potrzebne.' }),
+      line, pool,
+      el('button', {
+        class: 'big', onclick: () => {
+          if (locked) return;
+          const got = placed.map(b => b.textContent.toLowerCase()).join(' ');
+          if (got === answerText.toLowerCase()) { line.classList.add('correct'); right(); }
+          else {
+            wrong(() => { line.replaceChildren(el('span', { class: 'solution', text: '✓ ' + T.cap(answerText) + '.' })); line.classList.add('correct'); });
+            if (!locked) { placed.splice(0).forEach(b => pool.append(b)); }
+          }
+        }, text: 'Sprawdź'
+      }));
+  }
+  show(card);
+  const first = card.querySelector('.opt, .word, .tile');
+  if (first) first.focus();
+}
+
+function pause() {
+  stopTimer(true);
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Przerwa' }),
+    el('p', { text: 'Twój postęp jest zapisany. Wróć, kiedy chcesz – nawet jutro.' }),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => { startTimer(); nextQuestion(); }, text: 'Wracam' }),
+    el('button', { class: 'big', onclick: () => home(), text: 'Menu' }));
+  show(box);
+}
+
+function finish() {
+  stopTimer(true);
+  const ss = state.session;
+  const ok = ss.results.filter(r => r.ok).length;
+  const bySub = {};
+  ss.results.forEach(r => { (bySub[r.sub] = bySub[r.sub] || { ok: 0, n: 0 }); bySub[r.sub].n++; if (r.ok) bySub[r.sub].ok++; });
+  const good = Object.entries(bySub).filter(([, v]) => v.ok === v.n).map(([k]) => GAME.subLabels[k] || k);
+  const work = Object.entries(bySub).filter(([, v]) => v.ok < v.n).map(([k]) => GAME.subLabels[k] || k);
+  // dni z rzędu
+  const t = today();
+  if (state.streak.last !== t) {
+    state.streak.days = state.streak.last === yesterday() ? (state.streak.days || 0) + 1 : 1;
+    state.streak.last = t;
+  }
+  // awans poziomu
+  let msg = '';
+  const recent = state.hist.filter(h => h.l === state.level).slice(-12);
+  if (state.level < 3 && recent.length >= 10 && recent.filter(h => h.ok).length / recent.length >= 0.8) {
+    state.level++; state.hist = [];
+    msg = 'Brawo! Odblokowany ' + levelLabel(state.level) + '.';
+  }
+  const secs = Math.round(ss.elapsed / 1000);
+  state.session = null; save();
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Koniec treningu' }),
+    el('p', null, el('strong', { text: 'Za pierwszym razem: ' + ok + ' z ' + ss.results.length + '.' })),
+    good.length ? el('p', { text: 'Dobrze idzie: ' + good.join(', ') + '.' }) : null,
+    work.length ? el('p', { text: 'Wróci w powtórce: ' + work.join(', ') + '.' }) : null,
+    state.settings.timer ? el('p', { text: 'Czas: ' + Math.floor(secs / 60) + ' min ' + (secs % 60) + ' s.' }) : null,
+    el('p', { text: 'Dni z rzędu: ' + state.streak.days + '.' }),
+    msg ? el('p', { class: 'note', text: msg }) : null,
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => startSession(), text: 'Jeszcze jeden trening' }),
+    el('button', { class: 'big', onclick: () => home(), text: 'Menu' }));
+  show(box);
+}
+
+/* Stoper tylko w trybie na czas (domyślnie wyłączony) */
+let timerId = null;
+function startTimer() {
+  const ss = state.session; if (!ss) return;
+  ss.t0 = Date.now();
+  const clock = document.getElementById('clock');
+  clock.classList.toggle('hidden', !state.settings.timer);
+  clearInterval(timerId);
+  if (!state.settings.timer) return;
+  timerId = setInterval(() => {
+    const s = Math.round((ss.elapsed + Date.now() - ss.t0) / 1000);
+    clock.textContent = '⏱ ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }, 1000);
+}
+function stopTimer(accumulate) {
+  clearInterval(timerId); timerId = null;
+  const ss = state && state.session;
+  if (accumulate && ss && ss.t0) { ss.elapsed += Date.now() - ss.t0; ss.t0 = 0; save(); }
+  const clock = document.getElementById('clock'); if (clock) clock.classList.add('hidden');
+}
+
+function settings() {
+  stopTimer(true);
+  const s = state.settings;
+  const radio = (name, val, label, cur, onch) => el('label', { class: 'opt-row' },
+    el('input', { type: 'radio', name, value: val, checked: cur === val, onchange: onch }), ' ', label);
+  const box = el('section', { class: 'card' },
+    el('h2', { text: 'Ustawienia' }),
+    el('fieldset', null, el('legend', { text: 'Wielkość liter' }),
+      ['normalna', 'duża', 'bardzo duża'].map((l, i) => radio('font', i, l, s.font, () => { s.font = i; applySettings(); save(); }))),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.spacing, onchange: e => { s.spacing = e.target.checked; applySettings(); save(); } }), ' Większe odstępy między literami i liniami'),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.cream, onchange: e => { s.cream = e.target.checked; applySettings(); save(); } }), ' Kremowe tło zamiast białego'),
+    el('fieldset', null, el('legend', { text: 'Pytań w jednym treningu' }),
+      [5, 8, 12].map(n => radio('len', n, n + '', s.len, () => { s.len = n; save(); }))),
+    el('fieldset', null, el('legend', { text: 'Poziom' }),
+      [1, 2, 3].map(l => radio('lvl', l, levelLabel(l), state.level, () => { state.level = l; state.hist = []; save(); }))),
+    el('label', { class: 'opt-row' }, el('input', { type: 'checkbox', checked: s.timer, onchange: e => { s.timer = e.target.checked; save(); } }), ' Tryb na czas (stoper) – nieobowiązkowy'),
+    el('button', { class: 'big primary', 'data-focus': true, onclick: () => home(), text: 'Gotowe' }),
+    el('details', { class: 'help' }, el('summary', { text: 'Wyczyść postęp' }),
+      el('p', { text: 'Usuwa poziom, powtórki i dni z rzędu w tej grze.' }),
+      el('button', { class: 'big', onclick: () => { const keep = state.settings; state = defaultState(); state.settings = keep; save(); home('Postęp wyczyszczony.'); }, text: 'Tak, wyczyść' })));
+  show(box);
+}
+
+function init() {
+  const saved = Store.get(KEY(), null);
+  state = Object.assign(defaultState(), saved || {});
+  state.settings = Object.assign(defaultState().settings, state.settings || {});
+  document.title = GAME.title;
+  applySettings();
+  Speech.init(() => {});
+  document.addEventListener('keydown', e => {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9) { const b = document.querySelectorAll('#main .opt')[n - 1]; if (b && !b.disabled) b.click(); }
+  });
+  home();
+}
+
+if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', init);
+
+</script>
+<script>
+'use strict';
+/* Gra 3: Para aspektowa (czasowniki dokonane i niedokonane). Podręcznik s. 55–57. */
+
+const G3 = (() => {
+  // [ndk, dk, dk: 1 os. czas przyszły, ndk: 1 os. czas teraźniejszy, ndk: on – przeszły, dk: on – przeszły, dopełnienie/okolicznik, flagi]
+  // flagi: b = dokonany bez przedrostka (pułapka), p = niedokonany z przedrostkiem (pułapka)
+  const P = [
+    ['czytać', 'przeczytać', 'przeczytam', 'czytam', 'czytał', 'przeczytał', 'książkę', 'c'],
+    ['pisać', 'napisać', 'napiszę', 'piszę', 'pisał', 'napisał', 'list', 'c'],
+    ['jeść', 'zjeść', 'zjem', 'jem', 'jadł', 'zjadł', 'obiad', 'c'],
+    ['pić', 'wypić', 'wypiję', 'piję', 'pił', 'wypił', 'sok', 'c'],
+    ['robić', 'zrobić', 'zrobię', 'robię', 'robił', 'zrobił', 'zadanie domowe', 'c'],
+    ['sprzątać', 'posprzątać', 'posprzątam', 'sprzątam', 'sprzątał', 'posprzątał', 'pokój', 'c'],
+    ['gotować', 'ugotować', 'ugotuję', 'gotuję', 'gotował', 'ugotował', 'zupę', 'c'],
+    ['piec', 'upiec', 'upiekę', 'piekę', 'piekł', 'upiekł', 'ciasto', 'c'],
+    ['malować', 'namalować', 'namaluję', 'maluję', 'malował', 'namalował', 'obraz', 'c'],
+    ['rysować', 'narysować', 'narysuję', 'rysuję', 'rysował', 'narysował', 'smoka', 'c'],
+    ['myć', 'umyć', 'umyję', 'myję', 'mył', 'umył', 'naczynia', 'c'],
+    ['budować', 'zbudować', 'zbuduję', 'buduję', 'budował', 'zbudował', 'szałas', 'c'],
+    ['uczyć się', 'nauczyć się', 'nauczę się', 'uczę się', 'uczył się', 'nauczył się', 'wiersza', ''],
+    ['kupować', 'kupić', 'kupię', 'kupuję', 'kupował', 'kupił', 'bilety', 'b'],
+    ['dawać', 'dać', 'dam', 'daję', 'dawał', 'dał', 'prezenty', 'b'],
+    ['brać', 'wziąć', 'wezmę', 'biorę', 'brał', 'wziął', 'parasol', 'b'],
+    ['mówić', 'powiedzieć', 'powiem', 'mówię', 'mówił', 'powiedział', 'prawdę', ''],
+    ['widzieć', 'zobaczyć', 'zobaczę', 'widzę', 'widział', 'zobaczył', 'tęczę', ''],
+    ['wracać', 'wrócić', 'wrócę', 'wracam', 'wracał', 'wrócił', 'do domu', 'b'],
+    ['rzucać', 'rzucić', 'rzucę', 'rzucam', 'rzucał', 'rzucił', 'piłkę', 'b'],
+    ['siadać', 'usiąść', 'usiądę', 'siadam', 'siadał', 'usiadł', 'na ławce', ''],
+    ['zanosić', 'zanieść', 'zaniosę', 'zanoszę', 'zanosił', 'zaniósł', 'list na pocztę', 'p'],
+    ['przynosić', 'przynieść', 'przyniosę', 'przynoszę', 'przynosił', 'przyniósł', 'drewno', 'p'],
+    ['wynosić', 'wynieść', 'wyniosę', 'wynoszę', 'wynosił', 'wyniósł', 'śmieci', 'p'],
+    ['przychodzić', 'przyjść', 'przyjdę', 'przychodzę', 'przychodził', 'przyszedł', 'do szkoły', 'p'],
+    ['wychodzić', 'wyjść', 'wyjdę', 'wychodzę', 'wychodził', 'wyszedł', 'z domu', 'p'],
+    ['wyjeżdżać', 'wyjechać', 'wyjadę', 'wyjeżdżam', 'wyjeżdżał', 'wyjechał', 'na wakacje', 'p'],
+    ['przepisywać', 'przepisać', 'przepiszę', 'przepisuję', 'przepisywał', 'przepisał', 'notatki', 'pc'],
+    ['zapisywać', 'zapisać', 'zapiszę', 'zapisuję', 'zapisywał', 'zapisał', 'zadanie', 'p'],
+    ['podpisywać', 'podpisać', 'podpiszę', 'podpisuję', 'podpisywał', 'podpisał', 'kartkę', 'p'],
+    ['odpowiadać', 'odpowiedzieć', 'odpowiem', 'odpowiadam', 'odpowiadał', 'odpowiedział', 'na pytanie', 'p'],
+    ['otwierać', 'otworzyć', 'otworzę', 'otwieram', 'otwierał', 'otworzył', 'okno', 'p'],
+    ['zamykać', 'zamknąć', 'zamknę', 'zamykam', 'zamykał', 'zamknął', 'drzwi', 'p'],
+    ['zaczynać', 'zacząć', 'zacznę', 'zaczynam', 'zaczynał', 'zaczął', 'rozdział', 'p'],
+    ['kończyć', 'skończyć', 'skończę', 'kończę', 'kończył', 'skończył', 'wypracowanie', 'c'],
+    ['wybierać', 'wybrać', 'wybiorę', 'wybieram', 'wybierał', 'wybrał', 'prezent', 'p'],
+    ['pożyczać', 'pożyczyć', 'pożyczę', 'pożyczam', 'pożyczał', 'pożyczył', 'rower', 'p'],
+    ['spędzać', 'spędzić', 'spędzę', 'spędzam', 'spędzał', 'spędził', 'weekend u babci', 'p'],
+    ['wstawać', 'wstać', 'wstanę', 'wstaję', 'wstawał', 'wstał', 'z łóżka', 'p'],
+    ['dostawać', 'dostać', 'dostanę', 'dostaję', 'dostawał', 'dostał', 'list', 'p'],
+    ['pomagać', 'pomóc', 'pomogę', 'pomagam', 'pomagał', 'pomógł', 'mamie', 'p'],
+    ['krzyczeć', 'krzyknąć', 'krzyknę', 'krzyczę', 'krzyczał', 'krzyknął', 'głośno', 'b'],
+    ['skakać', 'skoczyć', 'skoczę', 'skaczę', 'skakał', 'skoczył', 'przez kałużę', 'b'],
+    ['kopać', 'kopnąć', 'kopnę', 'kopię', 'kopał', 'kopnął', 'piłkę', 'b'],
+    ['łapać', 'złapać', 'złapię', 'łapię', 'łapał', 'złapał', 'piłkę', ''],
+    ['gubić', 'zgubić', 'zgubię', 'gubię', 'gubił', 'zgubił', 'klucze', ''],
+    ['tracić', 'stracić', 'stracę', 'tracę', 'tracił', 'stracił', 'czas', ''],
+    ['płacić', 'zapłacić', 'zapłacę', 'płacę', 'płacił', 'zapłacił', 'za bilet', ''],
+    ['dzwonić', 'zadzwonić', 'zadzwonię', 'dzwonię', 'dzwonił', 'zadzwonił', 'do babci', ''],
+    ['śpiewać', 'zaśpiewać', 'zaśpiewam', 'śpiewam', 'śpiewał', 'zaśpiewał', 'piosenkę', ''],
+    ['tańczyć', 'zatańczyć', 'zatańczę', 'tańczę', 'tańczył', 'zatańczył', 'poloneza', ''],
+    ['grać', 'zagrać', 'zagram', 'gram', 'grał', 'zagrał', 'w szachy', ''],
+    ['pytać', 'zapytać', 'zapytam', 'pytam', 'pytał', 'zapytał', 'o drogę', ''],
+    ['prosić', 'poprosić', 'poproszę', 'proszę', 'prosił', 'poprosił', 'o pomoc', ''],
+    ['dziękować', 'podziękować', 'podziękuję', 'dziękuję', 'dziękował', 'podziękował', 'za prezent', ''],
+    ['czekać', 'poczekać', 'poczekam', 'czekam', 'czekał', 'poczekał', 'na autobus', ''],
+    ['sprawdzać', 'sprawdzić', 'sprawdzę', 'sprawdzam', 'sprawdzał', 'sprawdził', 'odpowiedzi', 'p'],
+    ['naprawiać', 'naprawić', 'naprawię', 'naprawiam', 'naprawiał', 'naprawił', 'rower', 'p'],
+    ['wysyłać', 'wysłać', 'wyślę', 'wysyłam', 'wysyłał', 'wysłał', 'paczkę', 'p'],
+    ['odbierać', 'odebrać', 'odbiorę', 'odbieram', 'odbierał', 'odebrał', 'paczkę', 'p'],
+    ['przygotowywać', 'przygotować', 'przygotuję', 'przygotowuję', 'przygotowywał', 'przygotował', 'kolację', 'pc'],
+    ['rozwiązywać', 'rozwiązać', 'rozwiążę', 'rozwiązuję', 'rozwiązywał', 'rozwiązał', 'zagadkę', 'pc'],
+    ['opowiadać', 'opowiedzieć', 'opowiem', 'opowiadam', 'opowiadał', 'opowiedział', 'bajkę', 'p'],
+    ['oglądać', 'obejrzeć', 'obejrzę', 'oglądam', 'oglądał', 'obejrzał', 'film', 'pc'],
+    ['wygrywać', 'wygrać', 'wygram', 'wygrywam', 'wygrywał', 'wygrał', 'mecz', 'p'],
+    ['przegrywać', 'przegrać', 'przegram', 'przegrywam', 'przegrywał', 'przegrał', 'mecz', 'p'],
+    ['pokazywać', 'pokazać', 'pokażę', 'pokazuję', 'pokazywał', 'pokazał', 'zdjęcia', 'p'],
+    ['zapominać', 'zapomnieć', 'zapomnę', 'zapominam', 'zapominał', 'zapomniał', 'o zadaniu', 'p'],
+    ['rozumieć', 'zrozumieć', 'zrozumiem', 'rozumiem', 'rozumiał', 'zrozumiał', 'zadanie', ''],
+    ['zakładać', 'założyć', 'założę', 'zakładam', 'zakładał', 'założył', 'kurtkę', 'p'],
+    ['kłaść', 'położyć', 'położę', 'kładę', 'kładł', 'położył', 'książkę na półce', ''],
+    ['łamać', 'złamać', 'złamię', 'łamię', 'łamał', 'złamał', 'gałązkę', ''],
+    ['chować', 'schować', 'schowam', 'chowam', 'chował', 'schował', 'zabawki', ''],
+    ['pakować', 'spakować', 'spakuję', 'pakuję', 'pakował', 'spakował', 'plecak', 'c'],
+    ['liczyć', 'policzyć', 'policzę', 'liczę', 'liczył', 'policzył', 'pieniądze', ''],
+    ['szyć', 'uszyć', 'uszyję', 'szyję', 'szył', 'uszył', 'sukienkę', 'c'],
+    ['sadzić', 'posadzić', 'posadzę', 'sadzę', 'sadził', 'posadził', 'drzewo', ''],
+    ['zbierać', 'zebrać', 'zbiorę', 'zbieram', 'zbierał', 'zebrał', 'grzyby', 'pc'],
+    ['wkładać', 'włożyć', 'włożę', 'wkładam', 'wkładał', 'włożył', 'buty', 'p'],
+    ['zdejmować', 'zdjąć', 'zdejmę', 'zdejmuję', 'zdejmował', 'zdjął', 'czapkę', 'p'],
+    ['odkrywać', 'odkryć', 'odkryję', 'odkrywam', 'odkrywał', 'odkrył', 'tajemnicę', 'p'],
+    ['uciekać', 'uciec', 'ucieknę', 'uciekam', 'uciekał', 'uciekł', 'przed burzą', 'p'],
+    ['spotykać', 'spotkać', 'spotkam', 'spotykam', 'spotykał', 'spotkał', 'kolegę', 'p'],
+    ['wołać', 'zawołać', 'zawołam', 'wołam', 'wołał', 'zawołał', 'psa', ''],
+    ['dodawać', 'dodać', 'dodam', 'dodaję', 'dodawał', 'dodał', 'cukier', 'p'],
+    ['zapraszać', 'zaprosić', 'zaproszę', 'zapraszam', 'zapraszał', 'zaprosił', 'gości', 'p'],
+    ['wypełniać', 'wypełnić', 'wypełnię', 'wypełniam', 'wypełniał', 'wypełnił', 'ankietę', 'pc'],
+    ['ubierać się', 'ubrać się', 'ubiorę się', 'ubieram się', 'ubierał się', 'ubrał się', 'ciepło', 'p'],
+    ['kłócić się', 'pokłócić się', 'pokłócę się', 'kłócę się', 'kłócił się', 'pokłócił się', 'z bratem', ''],
+    ['uczyć', 'nauczyć', 'nauczę', 'uczę', 'uczył', 'nauczył', 'psa sztuczek', ''],
+    ['rosnąć', 'urosnąć', 'urosnę', 'rosnę', 'rósł', 'urósł', '', ''],
+    ['ważyć', 'zważyć', 'zważę', 'ważę', 'ważył', 'zważył', 'jabłka', ''],
+    ['prać', 'wyprać', 'wypiorę', 'piorę', 'prał', 'wyprał', 'koszulkę', ''],
+  ];
+  // pojedyncze czasowniki do rozpoznawania (bez pary w banku)
+  const SOLO = [['nieść', 'ndk', 'niosę'], ['iść', 'ndk', 'idę'], ['jechać', 'ndk', 'jadę'], ['biec', 'ndk', 'biegnę'], ['lecieć', 'ndk', 'lecę'], ['spać', 'ndk', 'śpię'],
+    ['siedzieć', 'ndk', 'siedzę'], ['leżeć', 'ndk', 'leżę'], ['wiedzieć', 'ndk', 'wiem'], ['umieć', 'ndk', 'umiem'],
+    ['siąść', 'dk', 'siądę'], ['pójść', 'dk', 'pójdę'], ['stanąć', 'dk', 'stanę'], ['paść', 'dk', 'padnę']];
+
+  const MEN = ['Tomek', 'Kuba', 'Bartek', 'tata', 'dziadek', 'mój brat', 'Antek', 'wujek'];
+  const MARK_NDK = ['codziennie', 'często', 'zawsze', 'co tydzień', 'zwykle', 'co rano'];
+  const MARK_LONG = ['przez całą godzinę', 'długo', 'od rana do wieczora', 'przez całe popołudnie'];
+  const MARK_DK = ['w końcu', 'wreszcie', 'nagle', 'po chwili', 'już wczoraj'];
+
+  const isB = r => r[7].includes('b');
+  const isP = r => r[7].includes('p');
+  const isC = r => r[7].includes('c');
+
+  function teraz(r, asp) { return asp === 'ndk' ? '„Teraz ' + r[3] + '” – pasuje, więc „' + r[0] + '” jest niedokonany.' : 'Nie powiesz w czasie teraźniejszym „teraz ' + r[2] + '” – to już przyszłość, więc „' + r[1] + '” jest dokonany.'; }
+  const HINT_CLASS = 'Powiedz w myślach „Teraz …” (w czasie teraźniejszym). Pasuje, np. „teraz czytam”? → niedokonany. Nie da się? → dokonany. „Będę + czasownik” to zawsze niedokonany.';
+
+  function formQuestion(ctx) {
+    const { R, level } = ctx;
+    const useSolo = level >= 2 && R.chance(0.12);
+    if (useSolo) {
+      const [w, asp, f] = R.pick(SOLO);
+      return { word: w, asp, sub: asp === 'dk' ? 'A_bare' : 'A_solo', why: asp === 'ndk' ? '„Teraz ' + f + '” – pasuje, czynność trwa, więc „' + w + '” jest niedokonany.' : '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „' + w + '” jest dokonany, choć nie ma typowego przedrostka.' };
+    }
+    let pool = P;
+    const want = ctx.pick(level === 1 ? { A_prosty: 3, A_bare: 1 } : level === 2 ? { A_prosty: 2, A_bare: 1.5, A_prefndk: 1.5, A_formy: 2 } : { A_prosty: 1, A_bare: 2, A_prefndk: 2, A_formy: 2.5 });
+    if (want === 'A_bare') pool = P.filter(isB);
+    if (want === 'A_prefndk') pool = P.filter(isP);
+    if (want === 'A_prosty') pool = P.filter(r => !isB(r) && !isP(r));
+    const r = R.pick(pool);
+    if (want === 'A_formy') {
+      const v = R.int(5);
+      const forms = [['teraz ' + r[3], 'ndk', 'czas teraźniejszy – czynność trwa'], ['jutro ' + r[2], 'dk', 'czas przyszły prosty – czynność się zakończy'],
+        ['jutro będę ' + r[0], 'ndk', '„będę + czasownik” to czas przyszły złożony – zawsze niedokonany'], ['wczoraj ' + r[4], 'ndk', 'czynność trwała, nie wiemy, czy się skończyła'],
+        ['wczoraj ' + r[5], 'dk', 'czynność się zakończyła']][v];
+      return { word: forms[0], asp: forms[1], sub: 'A_formy', why: '„' + forms[0] + '” – ' + forms[2] + '. Bezokolicznik: „' + (forms[1] === 'ndk' ? r[0] : r[1]) + '”.' };
+    }
+    const asp = want === 'A_prefndk' ? 'ndk' : want === 'A_bare' ? 'dk' : R.pick(['ndk', 'dk']);
+    const word = asp === 'ndk' ? r[0] : r[1];
+    let why = teraz(r, asp);
+    if (want === 'A_bare') why += ' Uwaga: nie ma przedrostka, a jest dokonany.';
+    if (want === 'A_prefndk') why += ' Uwaga: ma przedrostek, a jest niedokonany – przedrostek nie zawsze oznacza dokonany.';
+    return { word, asp, sub: want, why };
+  }
+
+  function similar(word, aspIdx, R, n) {
+    // podobne czasowniki tego samego aspektu (wspólny rdzeń), potem losowe
+    const core = word.replace(/ się$/, '').replace(/^(prze|przy|wy|za|na|po|roz|od|pod|ob|u|z|s|w)/, '').slice(0, 3);
+    const same = P.map(r => r[aspIdx]).filter(w => w !== word);
+    const close = same.filter(w => w.includes(core));
+    const out = R.shuffle(close).slice(0, n);
+    for (const w of R.shuffle(same)) { if (out.length >= n) break; if (!out.includes(w)) out.push(w); }
+    return out;
+  }
+
+  const LEVEL = {
+    1: { classify: 5, pair: 4, sentence: 1 },
+    2: { classify: 3, pair: 3, future: 2, sentence: 3 },
+    3: { classify: 2, pair: 2, future: 2, sentence: 3, odd: 3 },
+  };
+
+  function generate(ctx) {
+    const { R, level } = ctx;
+    const kind = R.weighted(LEVEL[level]);
+
+    if (kind === 'classify') {
+      const q = formQuestion(ctx);
+      return { key: 'a|' + q.word, sub: q.sub, kind: 'choice', prompt: 'Jaki aspekt ma ten czasownik?', text: q.word,
+        options: ['niedokonany', 'dokonany'], answer: q.asp === 'ndk' ? 0 : 1, hint: HINT_CLASS, explain: q.why + ' (s. 55)' };
+    }
+    if (kind === 'pair') {
+      const sub = ctx.pick({ P_dk: 1, P_ndk: 1 });
+      const r = R.pick(level === 1 ? P.filter(x => !isB(x)) : P);
+      const fromNdk = sub === 'P_dk';
+      const given = fromNdk ? r[0] : r[1];
+      const ans = fromNdk ? r[1] : r[0];
+      // dystraktory: tego samego aspektu co odpowiedź, podobne w brzmieniu (np. przepisać / zapisać do „pisać”)
+      const wrong = similar(ans, fromNdk ? 1 : 0, R, 3).filter(w => w !== ans);
+      const opts = R.shuffle([ans].concat(wrong.slice(0, 3)));
+      return { key: 'p|' + given, sub, kind: 'choice', prompt: fromNdk ? 'Wybierz czasownik DOKONANY, który tworzy parę z „' + given + '”.' : 'Wybierz czasownik NIEDOKONANY, który tworzy parę z „' + given + '”.',
+        text: '', options: opts, answer: opts.indexOf(ans),
+        hint: 'Para aspektowa to ta sama czynność, różni się tylko aspektem. Sprawdź znaczenie: „' + given + '” i …? Inny przedrostek często zmienia znaczenie (np. pisać → przepisać to nie para).',
+        explain: 'Para: „' + r[0] + '” (niedokonany) – „' + r[1] + '” (dokonany). Pozostałe słowa znaczą coś innego. (s. 55–57)' };
+    }
+    if (kind === 'future') {
+      const r = R.pick(P);
+      const sub = ctx.pick({ F_dk: 1.2, F_ndk: 1 });
+      if (sub === 'F_dk') {
+        const opts = R.shuffle([r[1], r[0]].concat(similar(r[1], 1, R, 2).filter(w => w !== r[1])).slice(0, 4));
+        return { key: 'f|' + r[2], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + r[2] + '”?', text: '', options: opts, answer: opts.indexOf(r[1]),
+          hint: '„' + r[2] + '” to czas przyszły prosty – taki mają tylko czasowniki dokonane. Szukaj dokonanego.',
+          explain: '„' + r[2] + '” → „' + r[1] + '” (dokonany). Od „' + r[0] + '” powiemy „będę ' + r[0] + '”. (s. 55)' };
+      }
+      const f = 'będę ' + r[0];
+      const opts = R.shuffle([r[0], r[1]].concat(similar(r[0], 0, R, 2).filter(w => w !== r[0])).slice(0, 4));
+      return { key: 'g|' + f, sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + f + '”?', text: '', options: opts, answer: opts.indexOf(r[0]),
+        hint: '„Będę + czasownik” to czas przyszły złożony – tylko czasowniki niedokonane.',
+        explain: '„' + f + '” → „' + r[0] + '” (niedokonany). Od „' + r[1] + '” powiemy „' + r[2] + '”. (s. 55)' };
+    }
+    if (kind === 'sentence') {
+      const who = R.pick(MEN);
+      const sub = ctx.pick({ S_ndk: 1, S_dk: 1, S_teraz: level >= 2 ? 0.7 : 0.4, S_przysz: level >= 2 ? 0.8 : 0 });
+      const r = R.pick(P.filter(x => x[6] && (sub !== 'S_przysz' || isC(x))));
+      let text, opts, ans, why;
+      if (sub === 'S_ndk' || sub === 'S_dk') {
+        const ndk = sub === 'S_ndk';
+        const mark = R.pick(ndk ? (isC(r) && R.chance(0.4) ? MARK_LONG : MARK_NDK) : MARK_DK);
+        text = T.sentence([mark, who, '___', r[6]]) + '.';
+        opts = R.shuffle([r[4], r[5]]); ans = ndk ? r[4] : r[5];
+        why = ndk ? '„' + mark + '” mówi, że czynność się powtarzała albo trwała → niedokonany „' + r[4] + '”.' : '„' + mark + '” mówi o czynności zakończonej, z efektem → dokonany „' + r[5] + '”.';
+      } else if (sub === 'S_teraz') {
+        text = T.sentence(['właśnie teraz', '___', r[6]]) + '.';
+        opts = R.shuffle([r[3], r[2]]); ans = r[3];
+        why = 'Czas teraźniejszy („właśnie teraz”) mają tylko niedokonane: „' + r[3] + '”. „' + r[2] + '” to czas przyszły.';
+      } else {
+        const done = R.chance(0.5);
+        text = T.sentence([done ? 'jutro na pewno do końca' : 'jutro przez cały dzień', '___', r[6]]) + '.';
+        opts = R.shuffle([r[2], 'będę ' + r[0]]); ans = done ? r[2] : 'będę ' + r[0];
+        why = done ? '„Do końca” – czynność się zakończy → dokonany „' + r[2] + '”.' : '„Przez cały dzień” – czynność będzie trwała → niedokonany „będę ' + r[0] + '”.';
+      }
+      return { key: 's|' + text + ans, sub, kind: 'choice', prompt: 'Wybierz czasownik, który pasuje do zdania.', text, options: opts, answer: opts.indexOf(ans),
+        hint: 'Szukaj słów-wskazówek: codziennie, często, długo, przez godzinę, teraz → niedokonany; w końcu, wreszcie, nagle, do końca → dokonany.', explain: why + ' (s. 55–56)' };
+    }
+    if (kind === 'odd') {
+      const wantDk = R.chance(0.5);
+      const sub = wantDk ? 'O_dk' : 'O_ndk';
+      // trzy jednego aspektu + jeden inny; pułapki: dokonane bez przedrostka i niedokonane z przedrostkiem
+      const oddRow = R.pick(wantDk ? P.filter(r => isB(r) || R.chance(0.3)) : P.filter(r => isP(r) || R.chance(0.3)));
+      const odd = wantDk ? oddRow[1] : oddRow[0];
+      const others = R.sample(P.filter(r => r !== oddRow && (wantDk ? isP(r) || R.chance(0.4) : isB(r) || R.chance(0.4))), 3).map(r => wantDk ? r[0] : r[1]);
+      const opts = R.shuffle([odd].concat(others));
+      return { key: 'o|' + opts.join('|'), sub, kind: 'choice', prompt: wantDk ? 'Wyłap pułapkę: który czasownik jest DOKONANY?' : 'Wyłap pułapkę: który czasownik jest NIEDOKONANY?',
+        text: '', options: opts, answer: opts.indexOf(odd), hint: HINT_CLASS,
+        explain: '„' + odd + '” jest ' + (wantDk ? 'dokonany' : 'niedokonany') + '. ' + teraz(oddRow, wantDk ? 'dk' : 'ndk') + ' Pozostałe są ' + (wantDk ? 'niedokonane (nawet jeśli mają przedrostek).' : 'dokonane (nawet jeśli nie mają przedrostka).') };
+    }
+    return null;
+  }
+
+  return {
+    id: 'aspekt', title: 'Para aspektowa',
+    intro: 'Czasowniki dokonane i niedokonane: rozpoznawanie, pary, formy przyszłe, zdania z wskazówkami, pułapki. Ponad 90 par czasowników (podręcznik s. 55–57).',
+    levelNames: { 1: 'podstawy', 2: 'formy i zdania', 3: 'pułapki: przedrostki i czasowniki bez przedrostka' },
+    subLabels: { A_prosty: 'aspekt – zwykłe pary', A_bare: 'dokonane bez przedrostka (kupić, dać, wziąć…)', A_prefndk: 'niedokonane z przedrostkiem (przepisywać, wyjeżdżać…)',
+      A_formy: 'aspekt w formach osobowych', A_solo: 'czasowniki ruchu (iść, nieść…)', P_dk: 'para: wybór dokonanego', P_ndk: 'para: wybór niedokonanego',
+      F_dk: 'czas przyszły prosty → bezokolicznik', F_ndk: '„będę + …” → bezokolicznik', S_ndk: 'wskazówki: codziennie, długo…', S_dk: 'wskazówki: w końcu, wreszcie…',
+      S_teraz: 'czas teraźniejszy', S_przysz: 'czas przyszły: prosty czy złożony', O_dk: 'wyłap dokonany', O_ndk: 'wyłap niedokonany' },
+    generate: ctx => { for (let i = 0; i < 10; i++) { const it = generate(ctx); if (it) return it; } return null; },
+  };
+})();
+const GAME = G3;
+
+</script>
+</body>
+</html>
