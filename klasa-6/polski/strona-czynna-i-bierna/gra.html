@@ -454,13 +454,15 @@ function question(item) {
     }, t));
     pool.append(...tiles);
     const answerText = item.answer.join(' ');
+    // inne poprawne szyki (szyk w zdaniu jest swobodny), np. „Ślady zbadał detektyw.”
+    const accepted = (item.answers || [item.answer]).map(a => a.join(' ').toLowerCase());
     area.append(el('p', { class: 'small-note', text: 'Klikaj kafelki po kolei. Kliknij kafelek w zdaniu, żeby go cofnąć. Nie wszystkie kafelki są potrzebne.' }),
       line, pool,
       el('button', {
         class: 'big', onclick: () => {
           if (locked) return;
           const got = placed.map(b => b.textContent.toLowerCase()).join(' ');
-          if (got === answerText.toLowerCase()) { line.classList.add('correct'); right(); }
+          if (got === answerText.toLowerCase() || accepted.includes(got)) { line.classList.add('correct'); right(); }
           else {
             wrong(() => { line.replaceChildren(el('span', { class: 'solution', text: '✓ ' + T.cap(answerText) + '.' })); line.classList.add('correct'); });
             if (!locked) { placed.splice(0).forEach(b => pool.append(b)); }
@@ -721,18 +723,24 @@ const G2 = (() => {
 
   // pułapki
   const ADJ = [['wesoły', 'wesoła', 'weseli', 'wesołe'], ['mądry', 'mądra', 'mądrzy', 'mądre'], ['szczęśliwy', 'szczęśliwa', 'szczęśliwi', 'szczęśliwe'],
-    ['zdrowy', 'zdrowa', 'zdrowi', 'zdrowe'], ['zmęczony', 'zmęczona', 'zmęczeni', 'zmęczone'], ['dumny', 'dumna', 'dumni', 'dumne'], ['głodny', 'głodna', 'głodni', 'głodne']];
-  const THING_IMIENNE = ['Zamek jest zabytkiem.', 'Ten obraz jest bardzo cenny.', 'Ta książka była ciekawa.', 'Mój rower jest czerwony.', 'Ciasto było pyszne.',
-    'Okna są duże.', 'Ten film był nudny.', 'Nasza klasa jest jasna.', 'Most jest bardzo długi.', 'Zupa była gorąca.', 'Ta gra jest trudna.', 'Pies sąsiada jest groźny.',
-    'Wawel jest zamkiem.', 'To zadanie było łatwe.', 'Nasz ogród jest piękny.', 'Herbata była słodka.', 'Ta piosenka jest wesoła.', 'Plecak był ciężki.',
-    'Las jest cichy.', 'Morze było spokojne.', 'Ten kot jest puszysty.', 'Lekcja była ciekawa.', 'Nasza szkoła jest duża.', 'Rzeka była szeroka.',
-    'Ten obraz jest portretem.', 'Kraków jest miastem.', 'Pizza była pyszna.', 'Woda jest zimna.'];
-  const NOUN_ORZ = { m: ['kapitanem drużyny', 'przewodniczącym klasy', 'harcerzem'], f: ['skarbniczką klasy', 'harcerką', 'kapitanką drużyny'], mo: ['harcerzami', 'zwycięzcami'], nmo: ['harcerkami', 'zwyciężczyniami'] };
+    ['zdrowy', 'zdrowa', 'zdrowi', 'zdrowe'], ['miły', 'miła', 'mili', 'miłe'], ['cierpliwy', 'cierpliwa', 'cierpliwi', 'cierpliwe'], ['wysoki', 'wysoka', 'wysocy', 'wysokie'],
+    ['uprzejmy', 'uprzejma', 'uprzejmi', 'uprzejme'], ['szczery', 'szczera', 'szczerzy', 'szczere']];
+  // pułapki „jest + przymiotnik / rzeczownik”: celowo bez słów zakończonych na -ny, -na, -ne, -ty, -ta, -te,
+  // żeby nie myliły się z formą czasownika w stronie biernej
+  const THING_IMIENNE = ['Zamek jest zabytkiem.', 'Ta książka była ciekawa.', 'Okna są duże.', 'Most jest bardzo długi.', 'Zupa była gorąca.',
+    'Wawel jest zamkiem.', 'To zadanie było łatwe.', 'Herbata była słodka.', 'Ta piosenka jest wesoła.', 'Plecak był ciężki.',
+    'Las jest cichy.', 'Lekcja była ciekawa.', 'Nasza szkoła jest duża.', 'Rzeka była szeroka.', 'Ten obraz jest portretem.', 'Kraków jest miastem.',
+    'Ten pies jest mały.', 'Nasz dom jest wysoki.', 'Ta zagadka była łatwa.', 'Mój kot jest leniwy.', 'Kasztan jest owocem.', 'Wisła jest rzeką.',
+    'To ciasto było słodkie.', 'Ta droga jest daleka.', 'Mój brat jest wysoki.', 'Ta bajka jest ciekawa.'];
+  const NOUN_ORZ = { m: ['zwycięzcą konkursu', 'naszym sąsiadem', 'dobrym kolegą'], f: ['zwyciężczynią konkursu', 'naszą sąsiadką', 'dobrą koleżanką'], mo: ['zwycięzcami konkursu', 'naszymi sąsiadami'], nmo: ['zwyciężczyniami konkursu', 'naszymi sąsiadkami'] };
   const PLACES = ['w domu', 'w pracy', 'w szkole', 'na boisku', 'w kinie', 'u babci', 'w parku', 'na wycieczce',
     'w ogrodzie', 'na basenie', 'w sklepie', 'w bibliotece', 'na koncercie', 'w teatrze', 'nad morzem', 'w górach'];
-  const REFL = [['umył się', 'umyła się', 'umyli się', 'umyły się'], ['ubrał się', 'ubrała się', 'ubrali się', 'ubrały się'], ['uczesał się', 'uczesała się', 'uczesali się', 'uczesały się'],
-    ['schował się', 'schowała się', 'schowali się', 'schowały się'], ['ukrył się', 'ukryła się', 'ukryli się', 'ukryły się']];
-  const REFL_TAIL = ['przed wyjściem', 'szybko', 'za drzewem', 'przed lekcjami', 'w łazience'];
+  const REFL = [[['umył się', 'umyła się', 'umyli się', 'umyły się'], ['przed wyjściem', 'w łazience', 'po treningu']],
+    [['ubrał się', 'ubrała się', 'ubrali się', 'ubrały się'], ['szybko', 'przed wyjściem', 'ciepło']],
+    [['uczesał się', 'uczesała się', 'uczesali się', 'uczesały się'], ['przed lustrem', 'rano', 'przed wyjściem']],
+    [['schował się', 'schowała się', 'schowali się', 'schowały się'], ['za drzewem', 'pod kocem', 'przed deszczem']],
+    [['ukrył się', 'ukryła się', 'ukryli się', 'ukryły się'], ['za drzewem', 'w szafie', 'za zasłoną']]];
+  const NO_MUST = ['zgubić', 'zjeść', 'złapać', 'odkryć', 'wygrać'];
   const HUM = Object.values(AG).filter(a => !['goście', 'robotnicy'].includes(a.nom));
 
   const INTR = [ // nieprzechodnie: inf, past [m,f,mo,nmo], dodatek
@@ -754,7 +762,7 @@ const G2 = (() => {
     ['przyjść', ['przyszedł', 'przyszła', 'przyszli', 'przyszły'], ['do szkoły', 'na czas', 'na urodziny']],
     ['zasnąć', ['zasnął', 'zasnęła', 'zasnęli', 'zasnęły'], ['w autobusie', 'szybko', 'na kanapie']],
     ['milczeć', ['milczał', 'milczała', 'milczeli', 'milczały'], ['długo', 'na lekcji', 'ze wstydu']],
-    ['chorować', ['chorował', 'chorowała', 'chorowali', 'chorowały'], ['tydzień', 'na grypę', 'w zimie']],
+    ['chorować', ['chorował', 'chorowała', 'chorowali', 'chorowały'], ['na grypę', 'w zimie', 'przez całe ferie']],
     ['podróżować', ['podróżował', 'podróżowała', 'podróżowali', 'podróżowały'], ['po Europie', 'samolotem', 'w wakacje']],
   ];
   const ANIM_INTR = [['pies', 'szczekać', 'szczekał', ['głośno', 'na listonosza', 'całą noc']], ['kot', 'miauczeć', 'miauczał', ['pod drzwiami', 'cicho', 'rano']]];
@@ -781,6 +789,7 @@ const G2 = (() => {
   function active(R, tense) {
     const list = tense === 'pres' ? VN : V;
     const x = pickPair(R, list); if (!x) return null;
+    if (tense === 'fut' && x.v.inf === 'zgubić') tense = 'past'; // „zostanie zgubiony” brzmi nienaturalnie
     const vf = tense === 'pres' ? x.v.pres[PL(x.a.g) ? 1 : 0] : tense === 'fut' ? x.v.fut[PL(x.a.g) ? 1 : 0] : x.v.past[GI[x.a.g]];
     const pf = tense === 'pres' ? BYC.pres[x.o.g] : ZOST[tense][x.o.g];
     return Object.assign(x, { tense, vf, pf,
@@ -805,7 +814,7 @@ const G2 = (() => {
       case 'T_imienne': {
         if (R.chance(0.4)) return { text: R.pick(THING_IMIENNE), passive: false };
         const a = R.pick(HUM); const t = R.pick(['pres', 'past']); const cop = BYC[t][a.g];
-        const orz = R.chance(0.6) ? R.pick(ADJ)[GI[a.g]] : R.pick(NOUN_ORZ[a.g]);
+        const orz = R.chance(0.6) || a.nom === 'dzieci' ? R.pick(ADJ)[GI[a.g]] : R.pick(NOUN_ORZ[a.g]);
         return { text: S([a.nom, cop, orz]), passive: false, cop, orz };
       }
       case 'T_miejsce': {
@@ -816,29 +825,30 @@ const G2 = (() => {
       case 'T_no_to': {
         const v = R.pick(V); const o = R.pick(v.objs);
         if (R.chance(0.7)) return { text: withTime(R, [v.imp, o[1]], 'past'), passive: false, form: v.imp };
+        const vv = R.pick(V.filter(y => !NO_MUST.includes(y.inf))); const oo = R.pick(vv.objs);
         const w = R.pick(['Trzeba', 'Warto', 'Należy']);
-        return { text: S([w, v.inf, o[1]]), passive: false, form: w.toLowerCase() };
+        return { text: S([w, vv.inf, oo[1]]), passive: false, form: w.toLowerCase() };
       }
       case 'T_zwrotne': {
-        const a = R.pick(HUM); const f = R.pick(REFL)[GI[a.g]];
-        return { text: S([a.nom, f, R.pick(REFL_TAIL)]), passive: false, form: f };
+        const a = R.pick(HUM.filter(h => !['dyrektor', 'detektyw', 'policjant', 'naukowcy', 'archeolodzy'].includes(h.nom))); const rf = R.pick(REFL); const f = rf[0][GI[a.g]];
+        return { text: S([a.nom, f, R.pick(rf[1])]), passive: false, form: f };
       }
     }
     return null;
   }
   function explainOf(sub, s) {
     switch (sub) {
-      case 'S_bierna': return '„' + s.x.pf + ' ' + s.x.p + '” – to strona bierna: ' + (s.x.tense === 'pres' ? 'być' : 'zostać') + ' + słowo na -ny / -ty. Podmiot („' + s.x.o.nom + '”) nic nie robi – coś się z nim dzieje. (s. 75)';
+      case 'S_bierna': return '„' + s.x.pf + ' ' + s.x.p + '” – to strona bierna: ' + (s.x.tense === 'pres' ? 'być' : 'zostać') + ' + forma czasownika na -ny, -na, -ne, -ty, -ta, -te (w liczbie mnogiej także -ni, -ci). Podmiot („' + s.x.o.nom + '”) nic nie robi – coś się z nim dzieje. (s. 75)';
       case 'S_czynna': return 'Podmiot („' + s.x.a.nom + '”) sam wykonuje czynność: „' + s.x.vf + '”. To strona czynna. (s. 75)';
       case 'T_imienne': return s.orz ? '„' + s.cop + ' ' + s.orz + '” mówi, kim albo jaki jest podmiot. To orzeczenie imienne, ale nie strona bierna – brak czynności, którą ktoś wykonuje na podmiocie.' : 'Tu „jest / był” łączy się ze słowem, które opisuje, jaki ktoś lub coś jest. Nikt nic nie robi z podmiotem – to nie strona bierna.';
       case 'T_miejsce': return '„' + s.cop + ' ' + s.pl + '” mówi, gdzie ktoś jest. To nie strona bierna (nie ma słowa na -ny / -ty).';
-      case 'T_no_to': return '„' + s.form + '” to nie strona bierna. Formy na -no / -to oraz „trzeba, warto, należy” zaliczamy do strony czynnej. (s. 76)';
-      case 'T_zwrotne': return '„' + s.form + '” – ktoś robi coś sam sobie. To strona czynna, nie bierna.';
+      case 'T_no_to': return '„' + s.form + '” to nie strona bierna. Formy na -no / -to oraz „trzeba, warto, należy” zaliczamy do strony czynnej. (s. 75)';
+      case 'T_zwrotne': return '„' + s.form + '” – ktoś robi coś sam sobie. To nie jest strona bierna: nie ma „być / zostać” + formy czasownika na -ny / -ty.';
     }
     return '';
   }
-  const HINT_PASSIVE = 'Strona bierna ma dwie części: „być” albo „zostać” + słowo na -ny, -na, -ne, -ty, -ta, -te od czynności (np. „zostały zbadane”). Podmiot nic nie robi – coś się z nim dzieje.';
-  const HINT_CZB = 'Trzy kroki: 1. co? kogo? → nowy podmiot. 2. zostać (albo być) + słowo na -ny / -ty, dopasowane do nowego podmiotu. 3. przez + kogo? (wykonawca).';
+  const HINT_PASSIVE = 'Strona bierna ma dwie części: „być” albo „zostać” + forma czasownika na -ny, -na, -ne, -ty, -ta, -te (w liczbie mnogiej także -ni, -ci), np. „zostały zbadane”, „zostali nagrodzeni”. Podmiot nic nie robi – coś się z nim dzieje.';
+  const HINT_CZB = 'Trzy kroki: 1. co? kogo? → nowy podmiot. 2. zostać (albo być) + forma na -ny / -ty (w l. mn. też -ni, -ci), dopasowane do nowego podmiotu. 3. przez + kogo? (wykonawca).';
   const HINT_BCZ = 'Kto to zrobił? To słowo po „przez” – będzie podmiotem (w mianowniku: kto?). Potem zwykły czasownik (np. zbadał), na końcu co? kogo?';
 
   function wrongPassives(x) {
@@ -855,7 +865,8 @@ const G2 = (() => {
     const out = [];
     if (x.a.nom !== x.a.acc) out.push(S([x.a.acc, x.vf, x.o.acc]));
     if (x.o.nom !== x.o.acc) out.push(S([x.a.nom, x.vf, x.o.nom]));
-    out.push(S([x.o.nom, x.vf, x.a.acc]));
+    // „Obiad zjadły dzieci” jest poprawne (szyk swobodny, s. 77), gdy obie formy M. = B. – wtedy nie dajemy go jako błędu
+    if (!(x.o.nom === x.o.acc && x.a.nom === x.a.acc)) out.push(S([x.o.nom, x.vf, x.a.acc]));
     out.push(S([x.a.nom, x.p, x.o.acc]));
     out.push(S(['przez', x.a.acc, x.vf, x.o.acc]));
     return out;
@@ -901,7 +912,7 @@ const G2 = (() => {
       const g2 = R.pick(['m', 'f', 'nmo', 'mo'].filter(g => g !== x.o.g));
       const extras = [x.tense === 'pres' ? BYC.pres[g2] : ZOST[x.tense][g2], part(x.v, g2), x.a.nom, x.vf, x.o.acc];
       return { key: 'ct|' + actText, core: coreX(x), lex: lexX(x), sub: 'P_czb', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie biernej.', text: actText,
-        tiles: tilesFor(R, x.pas, extras), answer: x.pas, hint: HINT_CZB, explain: expl };
+        tiles: tilesFor(R, x.pas, extras), answer: x.pas, answers: [x.pas, ['przez', x.a.acc, x.pf, x.p, x.o.nom]], hint: HINT_CZB, explain: expl };
     }
     if (kind === 'bczChoice' || kind === 'bczTiles') {
       const x = active(R, tenseFor(R, level)); if (!x) return null;
@@ -915,7 +926,7 @@ const G2 = (() => {
       const otherVf = x.tense === 'pres' ? x.v.pres[PL(x.a.g) ? 0 : 1] : x.tense === 'fut' ? x.v.fut[PL(x.a.g) ? 0 : 1] : x.v.past[(GI[x.a.g] + 1) % 4];
       const extras = [x.a.acc, otherVf, x.o.nom, 'przez', x.p];
       return { key: 'bt|' + pasText, core: coreX(x), lex: lexX(x), sub: 'P_bcz', kind: 'tiles', prompt: 'Ułóż to zdanie w stronie czynnej.', text: pasText,
-        tiles: tilesFor(R, x.act, extras), answer: x.act, hint: HINT_BCZ, explain: expl };
+        tiles: tilesFor(R, x.act, extras), answer: x.act, answers: [x.act, [x.o.acc, x.vf, x.a.nom]], hint: HINT_BCZ, explain: expl };
     }
     if (kind === 'przech') {
       const sub = ctx.pick({ I_przech: 1, I_nieprzech: 1.3 });
@@ -941,7 +952,7 @@ const G2 = (() => {
         text = S([a.nom, v.past[GI[a.g]], obj, tail]);
         tokens = T.words(text); idx = tokens.findIndex(w => T.bare(w) === obj);
         dcore = [v.past[0], obj, tail, a.nom].join('|'); dlex = [obj, a.nom];
-        expl = '„' + obj + '” odpowiada na pytanie kogo? i w stronie biernej byłoby podmiotem. „' + tail + '” ma przyimek – to inne dopełnienie, nie bliższe. (s. 76)';
+        expl = '„' + obj + '” odpowiada na pytanie kogo? i w stronie biernej byłoby podmiotem. „' + tail + '” ma przyimek – to nie jest dopełnienie bliższe. (s. 76)';
       } else {
         let x = null;
         for (let k = 0; k < 20 && !x; k++) { const y = active(R, R.pick(['past', 'fut'])); if (y && !/\s/.test(y.o.acc) && y.o.acc !== y.a.nom.toLowerCase()) x = y; }

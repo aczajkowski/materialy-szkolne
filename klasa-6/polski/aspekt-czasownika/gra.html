@@ -454,13 +454,15 @@ function question(item) {
     }, t));
     pool.append(...tiles);
     const answerText = item.answer.join(' ');
+    // inne poprawne szyki (szyk w zdaniu jest swobodny), np. „Ślady zbadał detektyw.”
+    const accepted = (item.answers || [item.answer]).map(a => a.join(' ').toLowerCase());
     area.append(el('p', { class: 'small-note', text: 'Klikaj kafelki po kolei. Kliknij kafelek w zdaniu, żeby go cofnąć. Nie wszystkie kafelki są potrzebne.' }),
       line, pool,
       el('button', {
         class: 'big', onclick: () => {
           if (locked) return;
           const got = placed.map(b => b.textContent.toLowerCase()).join(' ');
-          if (got === answerText.toLowerCase()) { line.classList.add('correct'); right(); }
+          if (got === answerText.toLowerCase() || accepted.includes(got)) { line.classList.add('correct'); right(); }
           else {
             wrong(() => { line.replaceChildren(el('span', { class: 'solution', text: '✓ ' + T.cap(answerText) + '.' })); line.classList.add('correct'); });
             if (!locked) { placed.splice(0).forEach(b => pool.append(b)); }
@@ -706,7 +708,6 @@ const G3 = (() => {
     ['lądować', 'wylądować', 'wyląduję', 'ląduję', 'lądował', 'wylądował', 'na lotnisku', ''],
     ['tłumaczyć', 'przetłumaczyć', 'przetłumaczę', 'tłumaczę', 'tłumaczył', 'przetłumaczył', 'tekst', 'c'],
     ['streszczać', 'streścić', 'streszczę', 'streszczam', 'streszczał', 'streścił', 'lekturę', 'pc'],
-    ['ćwiczyć', 'przećwiczyć', 'przećwiczę', 'ćwiczę', 'ćwiczył', 'przećwiczył', 'zadania', 'c'],
     ['powtarzać', 'powtórzyć', 'powtórzę', 'powtarzam', 'powtarzał', 'powtórzył', 'wiersz', 'pc'],
     ['notować', 'zanotować', 'zanotuję', 'notuję', 'notował', 'zanotował', 'temat', ''],
     ['przypominać', 'przypomnieć', 'przypomnę', 'przypominam', 'przypominał', 'przypomniał', 'o zadaniu', 'p'],
@@ -749,7 +750,6 @@ const G3 = (() => {
     ['mierzyć', 'zmierzyć', 'zmierzę', 'mierzę', 'mierzył', 'zmierzył', 'pokój', ''],
     ['parzyć', 'zaparzyć', 'zaparzę', 'parzę', 'parzył', 'zaparzył', 'herbatę', 'c'],
     ['zasypiać', 'zasnąć', 'zasnę', 'zasypiam', 'zasypiał', 'zasnął', 'w autobusie', 'p'],
-    ['stawać', 'stanąć', 'stanę', 'staję', 'stawał', 'stanął', 'w kolejce', 'b'],
     ['chwytać', 'chwycić', 'chwycę', 'chwytam', 'chwytał', 'chwycił', 'piłkę', 'b'],
     ['puszczać', 'puścić', 'puszczę', 'puszczam', 'puszczał', 'puścił', 'latawiec', 'b'],
     ['ruszać', 'ruszyć', 'ruszę', 'ruszam', 'ruszał', 'ruszył', 'w drogę', 'b'],
@@ -758,16 +758,29 @@ const G3 = (() => {
   // pojedyncze czasowniki do rozpoznawania (bez pary w banku)
   const SOLO = [['nieść', 'ndk', 'niosę'], ['iść', 'ndk', 'idę'], ['jechać', 'ndk', 'jadę'], ['biec', 'ndk', 'biegnę'], ['lecieć', 'ndk', 'lecę'], ['spać', 'ndk', 'śpię'],
     ['siedzieć', 'ndk', 'siedzę'], ['leżeć', 'ndk', 'leżę'], ['wiedzieć', 'ndk', 'wiem'], ['umieć', 'ndk', 'umiem'],
-    ['siąść', 'dk', 'siądę'], ['pójść', 'dk', 'pójdę'], ['paść', 'dk', 'padnę']];
+    ['siąść', 'dk', 'siądę'], ['pójść', 'dk', 'pójdę']];
 
   const MEN = ['Tomek', 'Kuba', 'Bartek', 'tata', 'dziadek', 'mój brat', 'Antek', 'wujek'];
   const MARK_NDK = ['codziennie', 'często', 'zawsze', 'co tydzień', 'zwykle', 'co rano'];
   const MARK_LONG = ['przez całą godzinę', 'długo', 'od rana do wieczora', 'przez całe popołudnie'];
-  const MARK_DK = ['w końcu', 'wreszcie', 'nagle', 'po chwili', 'już wczoraj'];
+  // pewne wskazówki dokonanego – tylko z czynnościami, które mają wynik (flaga c)
+  const MARK_DK = ['w końcu', 'wreszcie'];
+  // czynności długie, które naturalnie trwają „przez cały dzień” albo kończą się „do końca”
+  const LONG = new Set(['czytać', 'pisać', 'sprzątać', 'malować', 'rysować', 'budować', 'przepisywać', 'rozwiązywać', 'oglądać', 'szyć', 'zbierać',
+    'tłumaczyć', 'streszczać', 'powtarzać', 'nagrywać', 'gotować', 'sklejać', 'ozdabiać', 'wycinać']);
+  // przedrostek niewidoczny dla dziecka (brak czasownika podstawowego) – nie uczymy na nich „pułapki z przedrostkiem”
+  const OPAQUE = new Set(['otwierać', 'pomagać', 'zaczynać', 'spotykać', 'obiecywać', 'pożyczać', 'zamykać', 'odpowiadać', 'przypominać', 'zapominać',
+    'osiągać', 'zdobywać', 'przerywać', 'wybaczać', 'przepraszać', 'spóźniać się', 'umawiać się', 'dotykać', 'zapraszać', 'uciekać', 'zdejmować',
+    'opowiadać', 'sprawdzać', 'sprzedawać', 'spędzać', 'zamiatać', 'ozdabiać', 'streszczać', 'powtarzać']);
+  // dystraktory, które znaczą prawie to samo co odpowiedź – nie pokazujemy ich
+  const EXCL = { 'umyć': ['zmyć'], 'zmyć': ['umyć'], 'myć': ['zmywać'], 'zmywać': ['myć'], 'nauczyć': ['nauczyć się'], 'nauczyć się': ['nauczyć'], 'uczyć': ['uczyć się'], 'uczyć się': ['uczyć'] };
 
   const isB = r => r[7].includes('b');
-  const isP = r => r[7].includes('p');
+  const isP = r => r[7].includes('p') && !OPAQUE.has(r[0]);
   const isC = r => r[7].includes('c');
+  const isL = r => LONG.has(r[0]);
+  // „będę się uczyć” zamiast „będę uczyć się”
+  const bede = (r, i = 0) => / się$/.test(r[i]) ? 'będę się ' + r[i].replace(/ się$/, '') : 'będę ' + r[i];
 
   function teraz(r, asp) { return asp === 'ndk' ? '„Teraz ' + r[3] + '” – pasuje, więc „' + r[0] + '” jest niedokonany.' : 'Nie powiesz w czasie teraźniejszym „teraz ' + r[2] + '” – to już przyszłość, więc „' + r[1] + '” jest dokonany.'; }
   const HINT_CLASS = 'Powiedz w myślach „Teraz …” (w czasie teraźniejszym). Pasuje, np. „teraz czytam”? → niedokonany. Nie da się? → dokonany. „Będę + czasownik” to zawsze niedokonany.';
@@ -777,7 +790,11 @@ const G3 = (() => {
     const useSolo = level >= 2 && R.chance(0.12);
     if (useSolo) {
       const [w, asp, f] = R.pick(SOLO);
-      return { word: w, lex: w, asp, sub: asp === 'dk' ? 'A_bare' : 'A_solo', why: asp === 'ndk' ? '„Teraz ' + f + '” – pasuje, czynność trwa, więc „' + w + '” jest niedokonany.' : '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „' + w + '” jest dokonany, choć nie ma typowego przedrostka.' };
+      let why;
+      if (asp === 'ndk') why = '„Teraz ' + f + '” – pasuje, czynność trwa, więc „' + w + '” jest niedokonany.';
+      else if (w === 'pójść') why = '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „Pójść” to „iść” z przedrostkiem po-, para: iść – pójść. „Pójść” jest dokonany.';
+      else why = '„' + f + '” to czas przyszły – nie powiesz tak o tym, co dzieje się teraz. „' + w + '” jest dokonany, choć nie ma przedrostka (para: siadać – siąść).';
+      return { word: w, lex: w, asp, sub: w === 'siąść' ? 'A_bare' : 'A_solo', why };
     }
     let pool = P;
     const want = ctx.pick(level === 1 ? { A_prosty: 3, A_bare: 1 } : level === 2 ? { A_prosty: 2, A_bare: 1.5, A_prefndk: 1.5, A_formy: 2 } : { A_prosty: 1, A_bare: 2, A_prefndk: 2, A_formy: 2.5 });
@@ -788,7 +805,7 @@ const G3 = (() => {
     if (want === 'A_formy') {
       const v = R.int(5);
       const forms = [['teraz ' + r[3], 'ndk', 'czas teraźniejszy – czynność trwa'], ['jutro ' + r[2], 'dk', 'czas przyszły prosty – czynność się zakończy'],
-        ['jutro będę ' + r[0], 'ndk', '„będę + czasownik” to czas przyszły złożony – zawsze niedokonany'], ['wczoraj ' + r[4], 'ndk', 'czynność trwała, nie wiemy, czy się skończyła'],
+        ['jutro ' + bede(r), 'ndk', '„będę + czasownik” to czas przyszły złożony – zawsze niedokonany'], ['wczoraj ' + r[4], 'ndk', 'czynność trwała, nie wiemy, czy się skończyła'],
         ['wczoraj ' + r[5], 'dk', 'czynność się zakończyła']][v];
       return { word: forms[0], lex: r[0], asp: forms[1], sub: 'A_formy', why: '„' + forms[0] + '” – ' + forms[2] + '. Bezokolicznik: „' + (forms[1] === 'ndk' ? r[0] : r[1]) + '”.' };
     }
@@ -832,7 +849,7 @@ const G3 = (() => {
       const given = fromNdk ? r[0] : r[1];
       const ans = fromNdk ? r[1] : r[0];
       // dystraktory: tego samego aspektu co odpowiedź, podobne w brzmieniu (np. przepisać / zapisać do „pisać”)
-      const wrong = similar(ans, fromNdk ? 1 : 0, R, 3).filter(w => w !== ans);
+      const wrong = similar(ans, fromNdk ? 1 : 0, R, 6).filter(w => w !== ans && !(EXCL[ans] || []).includes(w));
       const opts = R.shuffle([ans].concat(wrong.slice(0, 3)));
       return { key: 'p|' + given, core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: fromNdk ? 'Wybierz czasownik DOKONANY, który tworzy parę z „' + given + '”.' : 'Wybierz czasownik NIEDOKONANY, który tworzy parę z „' + given + '”.',
         text: '', options: opts, answer: opts.indexOf(ans),
@@ -846,22 +863,22 @@ const G3 = (() => {
         const opts = R.shuffle([r[1], r[0]].concat(similar(r[1], 1, R, 2).filter(w => w !== r[1])).slice(0, 4));
         return { key: 'f|' + r[2], core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + r[2] + '”?', text: '', options: opts, answer: opts.indexOf(r[1]),
           hint: '„' + r[2] + '” to czas przyszły prosty – taki mają tylko czasowniki dokonane. Szukaj dokonanego.',
-          explain: '„' + r[2] + '” → „' + r[1] + '” (dokonany). Od „' + r[0] + '” powiemy „będę ' + r[0] + '”. (s. 55)' };
+          explain: '„' + r[2] + '” → „' + r[1] + '” (dokonany). Od „' + r[0] + '” powiemy „' + bede(r) + '”. (s. 55)' };
       }
-      const f = 'będę ' + r[0];
+      const f = bede(r, 4); // „będę czytał” – bez bezokolicznika w pytaniu
       const opts = R.shuffle([r[0], r[1]].concat(similar(r[0], 0, R, 2).filter(w => w !== r[0])).slice(0, 4));
       return { key: 'g|' + f, core: r[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Od jakiego bezokolicznika jest forma „' + f + '”?', text: '', options: opts, answer: opts.indexOf(r[0]),
-        hint: '„Będę + czasownik” to czas przyszły złożony – tylko czasowniki niedokonane.',
+        hint: '„Będę + czasownik” (np. „będę czytał”) to czas przyszły złożony – tylko czasowniki niedokonane.',
         explain: '„' + f + '” → „' + r[0] + '” (niedokonany). Od „' + r[1] + '” powiemy „' + r[2] + '”. (s. 55)' };
     }
     if (kind === 'sentence') {
       const who = R.pick(MEN);
       const sub = ctx.pick({ S_ndk: 1, S_dk: 1, S_teraz: level >= 2 ? 0.7 : 0.4, S_przysz: level >= 2 ? 0.8 : 0 });
-      const r = R.pick(P.filter(x => x[6] && (sub !== 'S_przysz' || isC(x))));
+      const r = R.pick(P.filter(x => x[6] && (sub === 'S_przysz' ? isL(x) : sub === 'S_dk' ? isC(x) : true)));
       let text, opts, ans, why;
       if (sub === 'S_ndk' || sub === 'S_dk') {
         const ndk = sub === 'S_ndk';
-        const mark = R.pick(ndk ? (isC(r) && R.chance(0.4) ? MARK_LONG : MARK_NDK) : MARK_DK);
+        const mark = R.pick(ndk ? (isL(r) && R.chance(0.4) ? MARK_LONG : MARK_NDK) : MARK_DK);
         text = T.sentence([mark, who, '___', r[6]]) + '.';
         opts = R.shuffle([r[4], r[5]]); ans = ndk ? r[4] : r[5];
         why = ndk ? '„' + mark + '” mówi, że czynność się powtarzała albo trwała → niedokonany „' + r[4] + '”.' : '„' + mark + '” mówi o czynności zakończonej, z efektem → dokonany „' + r[5] + '”.';
@@ -872,11 +889,11 @@ const G3 = (() => {
       } else {
         const done = R.chance(0.5);
         text = T.sentence([done ? 'jutro na pewno do końca' : 'jutro przez cały dzień', '___', r[6]]) + '.';
-        opts = R.shuffle([r[2], 'będę ' + r[0]]); ans = done ? r[2] : 'będę ' + r[0];
-        why = done ? '„Do końca” – czynność się zakończy → dokonany „' + r[2] + '”.' : '„Przez cały dzień” – czynność będzie trwała → niedokonany „będę ' + r[0] + '”.';
+        opts = R.shuffle([r[2], bede(r)]); ans = done ? r[2] : bede(r);
+        why = done ? '„Do końca” – czynność się zakończy → dokonany „' + r[2] + '”.' : '„Przez cały dzień” – czynność będzie trwała → niedokonany „' + bede(r) + '”.';
       }
       return { key: 's|' + text + ans, core: r[0] + '|' + text.split(' ')[0], lex: [r[0]], sub, kind: 'choice', prompt: 'Wybierz czasownik, który pasuje do zdania.', text, options: opts, answer: opts.indexOf(ans),
-        hint: 'Szukaj słów-wskazówek: codziennie, często, długo, przez godzinę, teraz → niedokonany; w końcu, wreszcie, nagle, do końca → dokonany.', explain: why + ' (s. 55–56)' };
+        hint: 'Szukaj słów-wskazówek: codziennie, często, długo, przez godzinę, teraz → niedokonany; w końcu, wreszcie, do końca → dokonany.', explain: why + ' (s. 55–56)' };
     }
     if (kind === 'odd') {
       const wantDk = R.chance(0.5);
@@ -898,7 +915,7 @@ const G3 = (() => {
     intro: 'Czasowniki dokonane i niedokonane: rozpoznawanie, pary, formy przyszłe, zdania z wskazówkami, pułapki. Ponad 90 par czasowników (podręcznik s. 55–57).',
     levelNames: { 1: 'podstawy', 2: 'formy i zdania', 3: 'pułapki: przedrostki i czasowniki bez przedrostka' },
     subLabels: { A_prosty: 'aspekt – zwykłe pary', A_bare: 'dokonane bez przedrostka (kupić, dać, wziąć…)', A_prefndk: 'niedokonane z przedrostkiem (przepisywać, wyjeżdżać…)',
-      A_formy: 'aspekt w formach osobowych', A_solo: 'czasowniki ruchu (iść, nieść…)', P_dk: 'para: wybór dokonanego', P_ndk: 'para: wybór niedokonanego',
+      A_formy: 'aspekt w formach osobowych', A_solo: 'czasowniki pojedyncze (iść, pójść, spać, wiedzieć…)', P_dk: 'para: wybór dokonanego', P_ndk: 'para: wybór niedokonanego',
       F_dk: 'czas przyszły prosty → bezokolicznik', F_ndk: '„będę + …” → bezokolicznik', S_ndk: 'wskazówki: codziennie, długo…', S_dk: 'wskazówki: w końcu, wreszcie…',
       S_teraz: 'czas teraźniejszy', S_przysz: 'czas przyszły: prosty czy złożony', O_dk: 'wyłap dokonany', O_ndk: 'wyłap niedokonany' },
     generate: ctx => { for (let i = 0; i < 10; i++) { const it = generate(ctx); if (it) return it; } return null; },

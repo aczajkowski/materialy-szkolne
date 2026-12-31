@@ -454,13 +454,15 @@ function question(item) {
     }, t));
     pool.append(...tiles);
     const answerText = item.answer.join(' ');
+    // inne poprawne szyki (szyk w zdaniu jest swobodny), np. „Ślady zbadał detektyw.”
+    const accepted = (item.answers || [item.answer]).map(a => a.join(' ').toLowerCase());
     area.append(el('p', { class: 'small-note', text: 'Klikaj kafelki po kolei. Kliknij kafelek w zdaniu, żeby go cofnąć. Nie wszystkie kafelki są potrzebne.' }),
       line, pool,
       el('button', {
         class: 'big', onclick: () => {
           if (locked) return;
           const got = placed.map(b => b.textContent.toLowerCase()).join(' ');
-          if (got === answerText.toLowerCase()) { line.classList.add('correct'); right(); }
+          if (got === answerText.toLowerCase() || accepted.includes(got)) { line.classList.add('correct'); right(); }
           else {
             wrong(() => { line.replaceChildren(el('span', { class: 'solution', text: '✓ ' + T.cap(answerText) + '.' })); line.classList.add('correct'); });
             if (!locked) { placed.splice(0).forEach(b => pool.append(b)); }
@@ -618,19 +620,18 @@ const G1 = (() => {
                  fut: { m: 'stanie się', f: 'stanie się', n: 'stanie się', mo: 'staną się', nmo: 'staną się' } },
   };
   const TIME = {
-    past: ['wczoraj', 'w zeszłym roku', 'po meczu', 'na wycieczce', 'w sobotę', 'po lekcjach'],
+    past: ['wczoraj', 'w zeszłym roku', 'w sobotę', 'w zeszłym tygodniu', 'rano'],
     pres: ['teraz', 'dzisiaj', 'od rana', 'zawsze'],
-    fut: ['jutro', 'za rok', 'wkrótce', 'w przyszłości', 'w poniedziałek'],
+    fut: ['jutro', 'wkrótce', 'w poniedziałek', 'po wakacjach'],
   };
 
   // rzeczowniki-orzeczniki w narzędniku: [m, f, mo, nmo], kid: dla dzieci teraz; future: zawód "w przyszłości"
   const NOUNS = [
     { f: ['uczniem', 'uczennicą', 'uczniami', 'uczennicami'], tail: 'szóstej klasy', kid: 1, adult: 0 },
-    { f: ['harcerzem', 'harcerką', 'harcerzami', 'harcerkami'], tail: '', kid: 1, adult: 1 },
+    { f: ['harcerzem', 'harcerką', 'harcerzami', 'harcerkami'], tail: '', kid: 1, adult: 0 },
     { f: ['bohaterem', 'bohaterką', 'bohaterami', 'bohaterkami'], tail: 'meczu', kid: 1, adult: 0 },
     { f: ['mistrzem', 'mistrzynią', 'mistrzami', 'mistrzyniami'], tail: 'szkoły w szachach', kid: 1, adult: 0 },
     { f: ['wolontariuszem', 'wolontariuszką', 'wolontariuszami', 'wolontariuszkami'], tail: 'w schronisku', kid: 1, adult: 1 },
-    { f: ['przewodniczącym', 'przewodniczącą', null, null], tail: 'klasy', kid: 1, adult: 0 },
     { f: ['skarbnikiem', 'skarbniczką', null, null], tail: 'klasy', kid: 1, adult: 0 },
     { f: ['kapitanem', null, null, null], tail: 'drużyny', kid: 1, adult: 0 },
     { f: ['lekarzem', 'lekarką', 'lekarzami', 'lekarkami'], tail: '', kid: 0, adult: 1, job: 1 },
@@ -643,7 +644,7 @@ const G1 = (() => {
     { f: ['detektywem', null, null, null], tail: '', kid: 0, adult: 1, job: 1 },
     { f: ['zwycięzcą', 'zwyciężczynią', 'zwycięzcami', 'zwyciężczyniami'], tail: 'konkursu', kid: 1, adult: 0 },
     { f: ['laureatem', 'laureatką', 'laureatami', 'laureatkami'], tail: 'olimpiady', kid: 1, adult: 0 },
-    { f: ['członkiem', 'członkinią', 'członkami', 'członkiniami'], tail: 'chóru szkolnego', kid: 1, adult: 1 },
+    { f: ['członkiem', 'członkinią', 'członkami', 'członkiniami'], tail: 'chóru szkolnego', kid: 1, adult: 0 },
     { f: ['bramkarzem', 'bramkarką', 'bramkarzami', 'bramkarkami'], tail: 'drużyny', kid: 1, adult: 0 },
     { f: ['gospodarzem', 'gospodynią', 'gospodarzami', 'gospodyniami'], tail: 'klasy', kid: 1, adult: 0 },
     { f: ['architektem', 'architektką', 'architektami', 'architektkami'], tail: '', kid: 0, adult: 1, job: 1 },
@@ -668,7 +669,7 @@ const G1 = (() => {
     ['mądry', 'mądra', 'mądre', 'mądrzy', 'mądre'], ['zdrowy', 'zdrowa', 'zdrowe', 'zdrowi', 'zdrowe'],
     ['chory', 'chora', 'chore', 'chorzy', 'chore'], ['gotowy', 'gotowa', 'gotowe', 'gotowi', 'gotowe'],
     ['ciekawy', 'ciekawa', 'ciekawe', 'ciekawi', 'ciekawe'], ['uprzejmy', 'uprzejma', 'uprzejme', 'uprzejmi', 'uprzejme'],
-    ['pracowity', 'pracowita', 'pracowite', 'pracowici', 'pracowite'], ['miły', 'miła', 'miłe', 'mili', 'miłe'],
+    ['miły', 'miła', 'miłe', 'mili', 'miłe'],
     ['cichy', 'cicha', 'ciche', 'cisi', 'ciche'], ['leniwy', 'leniwa', 'leniwe', 'leniwi', 'leniwe'],
     ['uczciwy', 'uczciwa', 'uczciwe', 'uczciwi', 'uczciwe'], ['cierpliwy', 'cierpliwa', 'cierpliwe', 'cierpliwi', 'cierpliwe'],
     ['życzliwy', 'życzliwa', 'życzliwe', 'życzliwi', 'życzliwe'], ['szybki', 'szybka', 'szybkie', 'szybcy', 'szybkie'],
@@ -686,14 +687,19 @@ const G1 = (() => {
   const ANIMAL_ADJ_NAMES = ['wesoły', 'zdrowy', 'chory', 'miły', 'cichy', 'szybki', 'cierpliwy', 'mały', 'mokry', 'ruchliwy', 'płochliwy', 'młody', 'leniwy'];
   const ANIMAL_ADJ = ANIMAL_ADJ_NAMES.map(n => ADJ.findIndex(a => a[0] === n)).filter(i => i >= 0);
   const AIDX = { m: 0, f: 1, n: 2, mo: 3, nmo: 4 };
+  // „stać się” tylko z cechami, które mogą się zmienić
+  const BECOME_ADJ = ['cierpliwy', 'szczęśliwy', 'mądry', 'sprawiedliwy', 'życzliwy', 'wytrwały', 'śmiały', 'towarzyski', 'uprzejmy', 'troskliwy', 'szczery', 'koleżeński', 'wesoły', 'leniwy', 'cichy', 'zdrowy', 'uczciwy']
+    .map(n => ADJ.findIndex(a => a[0] === n)).filter(i => i >= 0);
 
   const ORD = [['pierwszy', 'pierwsza'], ['drugi', 'druga'], ['trzeci', 'trzecia'], ['czwarty', 'czwarta'], ['piąty', 'piąta'], ['szósty', 'szósta'], ['siódmy', 'siódma']];
   const ORD_TAIL = ['w kolejce', 'na mecie', 'w konkursie', 'w zawodach', 'w wyścigu', 'na liście', 'w turnieju', 'w rankingu'];
 
   const ADV = ['ciasno', 'zimno', 'ciepło', 'gorąco', 'cicho', 'głośno', 'wesoło', 'ciemno', 'jasno', 'duszno', 'smutno', 'przyjemnie', 'nudno', 'spokojnie', 'tłoczno',
-    'wietrznie', 'słonecznie', 'mroźno', 'pochmurno', 'bezpiecznie', 'czysto', 'gwarno', 'pusto', 'miło', 'ponuro'];
-  const ADV_PLACE = ['w namiocie', 'w klasie', 'na dworze', 'w pokoju', 'na przerwie', 'na wycieczce', 'w autobusie', 'w lesie', 'w kinie', 'na korytarzu', 'w szatni',
-    'na stadionie', 'w bibliotece', 'w sali gimnastycznej', 'na plaży', 'w ogrodzie', 'w piwnicy', 'na boisku', 'w stołówce', 'w muzeum'];
+    'bezpiecznie', 'czysto', 'gwarno', 'pusto', 'miło', 'ponuro'];
+  const ADV_WEATHER = ['wietrznie', 'słonecznie', 'mroźno', 'pochmurno']; // tylko z miejscami na zewnątrz
+  const ADV_PLACE = ['w namiocie', 'w klasie', 'w pokoju', 'na przerwie', 'na wycieczce', 'w autobusie', 'w kinie', 'na korytarzu', 'w szatni',
+    'w bibliotece', 'w sali gimnastycznej', 'w piwnicy', 'w stołówce', 'w muzeum'];
+  const ADV_PLACE_OUT = ['na dworze', 'w lesie', 'na stadionie', 'na plaży', 'w ogrodzie', 'na boisku'];
 
   // strona bierna (orzecznik = forma czasownika na -ny/-ty). Formy m; f i n/nmo tworzone z m.
   // [podmiot, rodzaj, formy dk (z „zostać”), formy ndk (z „być”), wykonawca – pasuje tylko do pierwszej formy z listy]
@@ -739,7 +745,7 @@ const G1 = (() => {
     ['uczniowie', 'mo', ['nagrodzeni', 'zaproszeni', 'pochwaleni'], ['nagradzani', 'zapraszani', 'chwaleni']],
     ['zawodnicy', 'mo', ['nagrodzeni', 'wybrani'], ['nagradzani', 'wybierani']],
     ['zawodniczki', 'nmo', ['nagrodzone', 'wybrane'], ['nagradzane', 'wybierane']],
-    ['złodziej', 'm', ['złapany', 'zatrzymany'], ['szukany', 'ścigany']],
+    ['złodziej', 'm', ['złapany', 'zatrzymany'], ['poszukiwany', 'ścigany']],
     ['uczennica', 'f', ['nagrodzona', 'pochwalona', 'wybrana'], ['nagradzana', 'chwalona']],
   ];
   function partForm(m, g) {
@@ -751,8 +757,8 @@ const G1 = (() => {
   const PLACES_HUM = ['w szkole', 'w domu', 'na boisku', 'w kinie', 'u babci', 'na wycieczce', 'w parku', 'nad morzem', 'na treningu', 'w bibliotece', 'w ogrodzie', 'w teatrze', 'na basenie',
     'na koncercie', 'w muzeum', 'na stadionie', 'w sklepie', 'u dentysty', 'w świetlicy', 'na przystanku', 'w górach', 'na urodzinach', 'w sali gimnastycznej', 'na lodowisku', 'w zoo'];
   const PLACES_ANIMAL = ['w ogrodzie', 'na kanapie', 'w domu', 'na podwórku', 'w koszyku', 'pod stołem', 'w stajni', 'na łące', 'w klatce', 'przy misce', 'za płotem'];
-  const STAY_PLACES = ['w domu', 'po lekcjach w szkole', 'na noc u babci', 'na boisku', 'w świetlicy', 'w klasie po dzwonku', 'na obiad u cioci',
-    'w łóżku', 'w samochodzie', 'u kolegi na noc', 'w domu z babcią', 'na dłużej w górach', 'w bibliotece do wieczora'];
+  const STAY_PLACES = ['w domu', 'na boisku', 'w łóżku', 'w samochodzie', 'na dłużej w górach', 'w bibliotece do wieczora', 'na dłużej nad morzem', 'w ogrodzie'];
+  const STAY_KID = ['po lekcjach w szkole', 'na noc u babci', 'w świetlicy', 'w klasie po dzwonku', 'na obiad u cioci', 'u kolegi na noc', 'w domu z babcią'];
   const EVENTS = ['coś dziwnego', 'coś niezwykłego', 'coś zabawnego', 'coś ważnego', 'coś nieoczekiwanego', 'coś strasznego', 'coś wspaniałego', 'coś śmiesznego', 'coś niesamowitego', 'coś tajemniczego'];
   const EV_CTX = ['na lekcji', 'w nocy', 'na wycieczce', 'podczas meczu', 'w czasie przerwy', 'nagle', 'na boisku', 'w czasie burzy', 'na urodzinach'];
 
@@ -773,7 +779,7 @@ const G1 = (() => {
     ['układać', ['układał', 'układała', 'układało', 'układali', 'układały'], ['układa', 'układają'], 'puzzle'],
     ['tańczyć', ['tańczył', 'tańczyła', 'tańczyło', 'tańczyli', 'tańczyły'], ['tańczy', 'tańczą'], 'na scenie'],
     ['jeździć', ['jeździł', 'jeździła', 'jeździło', 'jeździli', 'jeździły'], ['jeździ', 'jeżdżą'], 'na rowerze'],
-    ['pomagać', ['pomagał', 'pomagała', 'pomagało', 'pomagali', 'pomagały'], ['pomaga', 'pomagają'], 'mamie'],
+    ['pomagać', ['pomagał', 'pomagała', 'pomagało', 'pomagali', 'pomagały'], ['pomaga', 'pomagają'], 'w kuchni'],
     ['słuchać', ['słuchał', 'słuchała', 'słuchało', 'słuchali', 'słuchały'], ['słucha', 'słuchają'], 'muzyki'],
     ['budować', ['budował', 'budowała', 'budowało', 'budowali', 'budowały'], ['buduje', 'budują'], 'zamek z klocków'],
     ['zbierać', ['zbierał', 'zbierała', 'zbierało', 'zbierali', 'zbierały'], ['zbiera', 'zbierają'], 'kasztany'],
@@ -826,7 +832,7 @@ const G1 = (() => {
     const s = R.pick(ALL);
     const verb = s.hum && R.chance(0.25) ? 'stać się' : 'być';
     const tense = verb === 'być' ? R.pick(['pres', 'past', 'fut']) : R.pick(['past', 'fut']);
-    const pool = s.hum ? ADJ.map((a, i) => i) : ANIMAL_ADJ;
+    const pool = !s.hum ? ANIMAL_ADJ : verb === 'stać się' ? BECOME_ADJ : ADJ.map((a, i) => i);
     const a = ADJ[R.pick(pool)];
     const orz = a[AIDX[s.g]];
     const cop = COP[verb][tense][s.g];
@@ -845,8 +851,9 @@ const G1 = (() => {
   function genIprzysl(R, T) {
     const tense = R.pick(['pres', 'past', 'fut']);
     const cop = COP['być'][tense].n;
-    const adv = R.pick(ADV);
-    const place = R.pick(ADV_PLACE);
+    const out = R.chance(0.35);
+    const adv = R.pick(out ? ADV.concat(ADV_WEATHER) : ADV);
+    const place = R.pick(out ? ADV_PLACE_OUT : ADV_PLACE);
     const parts = R.chance(0.6) ? [place, cop, adv] : [cop, adv, place];
     return finish(R, T, parts, { type: 'I', sub: 'I_przysl', orz: adv, cop, pos: 'przysłówek', subj: null });
   }
@@ -862,7 +869,7 @@ const G1 = (() => {
     const orz = useHum ? part : partForm(part, g);
     const cop = COP[verb][tense][g];
     const agent = ag && pi === 0 && R.chance(0.5) ? ag : '';
-    const time = agent ? '' : timeFor(R, tense);
+    const time = '';
     return finish(R, T, order(R, time, subj, [cop, orz, agent].filter(Boolean).join(' ')), { type: 'I', sub: 'I_bierna', orz, cop, pos: 'forma czasownika na -ny / -ty (strona bierna)', subj: { t: subj, g } });
   }
   function genCzwykle(R, T) {
@@ -885,7 +892,7 @@ const G1 = (() => {
     const s = R.pick(HUMANS);
     const tense = R.pick(['past', 'fut']);
     const cop = COP['zostać'][tense][s.g];
-    const place = R.pick(STAY_PLACES);
+    const place = R.pick(s.kid ? STAY_PLACES.concat(STAY_KID) : STAY_PLACES);
     const time = timeFor(R, tense);
     return finish(R, T, order(R, time, s.t, cop + ' ' + place), { type: 'C', sub: 'C_zostac_miejsce', orz: null, cop, place, subj: s });
   }
@@ -914,8 +921,8 @@ const G1 = (() => {
       case 'I_rzecz': return '„' + s.cop + '” to łącznik, a „' + s.orz + '” mówi, kim jest podmiot (kim? czym?). To orzecznik, więc orzeczenie jest imienne.';
       case 'I_przym': return '„' + s.cop + '” to łącznik, a „' + s.orz + '” mówi, jaki jest podmiot. To orzecznik, więc orzeczenie jest imienne.';
       case 'I_licz': return '„' + s.orz + '” mówi, który z kolei. To liczebnik – orzecznik. Orzeczenie imienne (miejsce w kolejce nie zmienia tego).';
-      case 'I_przysl': return '„' + s.orz + '” mówi, jak było. To przysłówek – orzecznik. Orzeczenie imienne.';
-      case 'I_bierna': return '„' + s.cop + ' ' + s.orz + '” to strona bierna (łącznik + słowo na -ny / -ty). Strona bierna to zawsze orzeczenie imienne.';
+      case 'I_przysl': return '„' + s.orz + '” odpowiada na pytanie jak? To przysłówek – orzecznik (podręcznik: „W rakiecie było niewygodnie”). Orzeczenie imienne.';
+      case 'I_bierna': return '„' + s.cop + ' ' + s.orz + '” to strona bierna (łącznik + forma czasownika na -ny, -na, -ne, -ty, -ta, -te; w liczbie mnogiej także -ni, -ci). Strona bierna to zawsze orzeczenie imienne.';
       case 'C_zwykle': return '„' + s.cop + '” to zwykły czasownik w formie osobowej. Nie ma łącznika ani orzecznika – orzeczenie czasownikowe.';
       case 'C_byc_miejsce': return 'Po „' + s.cop + '” jest miejsce: „' + s.place + '” (gdzie?). Nie ma orzecznika (kim? jaki?), więc orzeczenie jest czasownikowe.';
       case 'C_zostac_miejsce': return '„' + s.cop + ' ' + s.place + '” znaczy, że ktoś pozostał w jakimś miejscu. To miejsce (gdzie?), nie orzecznik – orzeczenie czasownikowe.';
@@ -924,7 +931,7 @@ const G1 = (() => {
     }
     return '';
   }
-  const HINT_CLASSIFY = 'Znajdź łącznik: być, zostać albo stać się. Potem zapytaj: czy dalej jest słowo, które mówi, kim albo jaki jest podmiot (orzecznik)? Jeśli tak – imienne. Jeśli jest tylko miejsce (gdzie?), czas przyszły „będzie + czasownik” albo zwykły czasownik – czasownikowe.';
+  const HINT_CLASSIFY = 'Znajdź łącznik: być, zostać albo stać się. Potem zapytaj o słowo po nim: kim? czym? jaki? który z kolei? jak? – albo czy to forma czasownika na -ny / -ty (strona bierna). Jest takie słowo (orzecznik)? → imienne. Po łączniku jest tylko miejsce (gdzie?), wydarzenie („stało się coś”), czas przyszły „będzie + czasownik” albo w zdaniu jest zwykły czasownik → czasownikowe.';
   const HINT_POS = 'Zadaj pytanie do orzecznika: kim? czym? → rzeczownik; jaki? jaka? → przymiotnik; który z kolei? → liczebnik; jak? → przysłówek; słowo na -ny / -ty od czynności (zbudowany, umyte) → forma czasownika.';
   const POS = ['rzeczownik', 'przymiotnik', 'liczebnik', 'przysłówek', 'forma czasownika na -ny / -ty (strona bierna)'];
 
@@ -951,8 +958,8 @@ const G1 = (() => {
         const tokens = T.words(s.text);
         const idx = tokens.findIndex(w => T.bare(w) === s.orz.toLowerCase());
         if (idx < 0) return null;
-        return { key: 'f|' + s.text, core: s.core, lex: s.lex, sub, kind: 'tap', prompt: 'Kliknij orzecznik (słowo, które mówi, kim albo jaki jest podmiot).', text: '', tokens, answer: [idx],
-          hint: 'Najpierw znajdź łącznik: ' + '„' + s.cop + '”. Orzecznik stoi zwykle tuż po nim i odpowiada na pytanie kim? czym? jaki? jak?', explain: why(s) };
+        return { key: 'f|' + s.text, core: s.core, lex: s.lex, sub, kind: 'tap', prompt: 'Kliknij orzecznik – słowo po łączniku, które odpowiada na pytanie kim? czym? jaki? który z kolei? jak? (albo forma na -ny / -ty).', text: '', tokens, answer: [idx],
+          hint: 'Najpierw znajdź łącznik: ' + '„' + s.cop + '”. Orzecznik stoi zwykle tuż po nim i odpowiada na pytanie kim? czym? jaki? który z kolei? jak? Może też być formą czasownika na -ny / -ty.', explain: why(s) };
       }
       const answer = POS.indexOf(s.pos);
       return { key: 'p|' + s.text, core: s.core, lex: s.lex, sub, kind: 'choice', prompt: 'Jaką częścią mowy jest orzecznik „' + s.orz + '”?', text: s.text,
@@ -972,7 +979,7 @@ const G1 = (() => {
           if (!cand.length) continue;
           const n = R.pick(cand); orz = n.f[NIDX[s.g]] + (n.tail ? ' ' + n.tail : '');
         }
-        const place = verb === 'być' ? R.pick(PLACES_HUM) : R.pick(STAY_PLACES);
+        const place = verb === 'być' ? R.pick(PLACES_HUM) : R.pick(s.kid ? STAY_PLACES.concat(STAY_KID) : STAY_PLACES);
         const a = T.sentence([s.t, cop, orz]) + '.';
         const b = T.sentence([s.t, cop, place]) + '.';
         const opts = R.shuffle([a, b]);
