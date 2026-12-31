@@ -101,7 +101,7 @@ większa czcionka, odstępy i kremowe tło.
 
 | Plik | Co to jest |
 |---|---|
-| `gra.html` | Gra „Para aspektowa”: dokonany czy niedokonany, wybór pary, bezokolicznik od form przyszłych („zaniosę” → „zanieść”), zdania ze słowami-wskazówkami, pułapki („kupić”, „wziąć”, „przepisywać”). 165 par czasowników. Podręcznik s. 55–57. |
+| `gra.html` | Gra „Para aspektowa”: dokonany czy niedokonany, wybór pary, bezokolicznik od form przyszłych („zaniosę” → „zanieść”), zdania ze słowami-wskazówkami, pułapki („kupić”, „wziąć”, „przepisywać”). 163 pary czasowników. Podręcznik s. 55–57. |
 
 ## Jak dodać nowy materiał
 
